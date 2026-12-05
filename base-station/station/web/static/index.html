@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoRa SOS · Stacja bazowa</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">SOS</span>
+      <div>
+        <h1>Stacja bazowa LoRa</h1>
+        <p class="sub">System powiadamiania kryzysowego · tryb offline</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="stat"><span class="stat-label">Wiadomości</span><span class="stat-value" id="stat-rx">0</span></div>
+      <div class="stat"><span class="stat-label">Aktywne nadajniki</span><span class="stat-value" id="stat-nodes">0</span></div>
+      <div class="stat"><span class="stat-label">Ostatni odbiór</span><span class="stat-value" id="stat-last">—</span></div>
+      <div class="status-pill" id="status-pill" data-status="disconnected">
+        <span class="dot"></span><span id="status-text">Łączenie…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="map-wrap">
+      <div id="map"></div>
+      <div class="pick-hint" id="pick-hint" hidden>Kliknij na mapie miejsce, w którym stoi stacja · Esc = anuluj</div>
+      <div class="map-legend">
+        <span><i class="lg lg-sos"></i>SOS aktywne</span>
+        <span><i class="lg lg-lost"></i>Utracony sygnał</span>
+        <span><i class="lg lg-idle"></i>Zarejestrowany, cisza</span>
+        <span><i class="lg lg-station"></i>Stacja i zasięg LoRa</span>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="card" id="receiver-card">
+        <div class="card-head">
+          <h2>Odbiornik</h2>
+          <span class="badge" id="receiver-source">—</span>
+        </div>
+        <div class="receiver-body">
+          <div class="radar" id="radar"><span></span><span></span><span></span></div>
+          <div>
+            <div class="receiver-state" id="receiver-state">Brak danych</div>
+            <div class="muted" id="receiver-detail">Czekam na połączenie z serwerem</div>
+          </div>
+        </div>
+
+        <div class="station-box">
+          <div class="station-row">
+            <span class="muted">Pozycja stacji</span>
+            <span class="station-pos" id="station-pos">nie ustawiono</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btn-gps" title="Pozycja z GPS / lokalizacji komputera">Użyj GPS</button>
+            <button class="btn" id="btn-pick" title="Kliknij na mapie, gdzie jest stacja">Wskaż na mapie</button>
+            <button class="btn ghost" id="btn-center" title="Przybliż do obszaru zasięgu">Pokaż</button>
+          </div>
+          <div class="muted small" id="station-hint"></div>
+          <label class="range-row">
+            <span>Zasięg LoRa</span><b id="range-val">—</b>
+            <input type="range" id="range" min="200" max="10000" step="100" value="1500">
+          </label>
+        </div>
+      </div>
+
+      <div class="card grow">
+        <div class="card-head">
+          <h2>Zgłoszenia</h2>
+          <span class="badge" id="nodes-count">0</span>
+        </div>
+        <ul class="node-list" id="node-list">
+          <li class="empty">Brak zgłoszeń. Gdy nadajnik wyśle SOS, pojawi się tutaj i na mapie.</li>
+        </ul>
+      </div>
+
+      <div class="card log-card">
+        <div class="card-head"><h2>Dziennik</h2></div>
+        <ul class="log" id="log"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <div class="conn-banner" id="conn-banner" hidden>Brak połączenia z serwerem stacji – ponawiam…</div>
+
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script src="/static/js/map.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
