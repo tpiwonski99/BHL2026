@@ -10,6 +10,7 @@ import random
 import threading
 import time
 
+from . import clock
 from .models import Reception
 from .state import StationState
 
@@ -35,7 +36,7 @@ class SerialSource(threading.Thread):
                         if not raw:
                             continue
                         line = raw.decode("utf-8", errors="replace")
-                        r = Reception.from_line(line, time.time())
+                        r = Reception.from_line(line, clock.now())
                         if r:
                             self.state.add_reception(r)
             except Exception:  # brak portu, odłączony kabel itp.
@@ -94,7 +95,7 @@ class SimulatedSource(threading.Thread):
                 line = self._line_for(node)
                 if random.random() < 0.05:      # ~5% wiadomości "ginie" w eterze (test licznika strat)
                     continue
-                r = Reception.from_line(line, time.time())
+                r = Reception.from_line(line, clock.now())
                 if r:
                     self.state.add_reception(r)
             time.sleep(3)

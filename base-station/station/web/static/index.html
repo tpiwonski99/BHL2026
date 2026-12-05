@@ -31,11 +31,23 @@
     <section class="map-wrap">
       <div class="map-area">
         <div id="map"></div>
+        <div class="near" id="near" hidden title="Dotknij, żeby pokazać na mapie (na iPhonie: włącza kompas)">
+          <div class="near-arrow" id="near-arrow" hidden>
+            <svg viewBox="0 0 40 40"><path d="M20 3 L32 34 L20 27 L8 34 Z"/></svg>
+          </div>
+          <div class="near-main">
+            <div class="near-label">Jak blisko jesteś</div>
+            <div class="near-name" id="near-name"></div>
+            <div class="near-dist" id="near-dist">—</div>
+            <div class="near-how" id="near-how"></div>
+            <div class="near-me" id="near-me"></div>
+          </div>
+        </div>
         <div class="map-legend">
           <span><i class="lg lg-sos"></i>SOS aktywne</span>
           <span><i class="lg lg-lost"></i>Utracony sygnał</span>
           <span><i class="lg lg-idle"></i>Zarejestrowany, cisza</span>
-          <span><i class="lg lg-station"></i>Stacja i zasięg LoRa</span>
+          <span><i class="lg lg-station"></i>Ratownik (odbiornik) i zasięg LoRa</span>
           <span><i class="lg lg-gps"></i>Pozycja z GPS nadajnika</span>
         </div>
       </div>
@@ -45,7 +57,7 @@
           <h2>Wiadomości na żywo</h2>
           <div class="feed-head-right">
             <span class="type-legend" id="type-legend"></span>
-            <span class="badge" id="recording" title="Każda wiadomość jest zapisywana w data/receptions/">Zapis: —</span>
+            <span class="badge recording" id="recording" title="Każda wiadomość jest zapisywana w data/receptions/">Zapis: —</span>
           </div>
         </div>
         <div class="feed-scroll">
@@ -77,7 +89,7 @@
 
         <div class="station-box">
           <div class="station-row">
-            <span class="muted">Pozycja stacji</span>
+            <span class="muted">Pozycja ratownika</span>
             <span class="station-pos" id="station-pos">nie ustawiono</span>
           </div>
           <div class="btn-row">

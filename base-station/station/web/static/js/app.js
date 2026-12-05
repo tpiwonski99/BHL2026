@@ -85,7 +85,7 @@ function renderNodes(nodes, now) {
       </div>
       <div class="node-gps">${n.gps && n.gps.fix
         ? `GPS: <b>${n.gps.lat.toFixed(6)}, ${n.gps.lon.toFixed(6)}</b> · ${n.gps.sat} sat` +
-          (n.gps_distance_m != null ? ` · ${fmtDist(n.gps_distance_m).replace("~", "")} od stacji` : "")
+          (n.gps_distance_m != null ? ` · ${fmtDist(n.gps_distance_m).replace("~", "")} od Ciebie` : "")
         : `GPS: brak pozycji${n.gps ? ` (${n.gps.sat} sat)` : ""} – odległość szacowana z RSSI`}</div>
       ${sparkline(n.rssi_history)}
     </li>`).join("");
@@ -137,7 +137,8 @@ function renderStation(st) {
   }
   if (!pos) { $("station-pos").textContent = "nie ustawiono"; return; }
   $("station-pos").textContent =
-    `${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}${pos.accuracy_m ? ` (±${Math.round(pos.accuracy_m)} m)` : ""}`;
+    `${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}${pos.accuracy_m ? ` (±${Math.round(pos.accuracy_m)} m)` : ""}` +
+    (pos.device ? ` · ${pos.device}` : "");
   if (StationMap.setStation(pos, st.lora_range_m)) StationMap.centerStation();   // pierwszy raz: przybliż
 }
 
@@ -146,8 +147,17 @@ function postJSON(url, body) {
     .then((r) => r.json());
 }
 
+// Każda karta przeglądarki ma swój identyfikator - serwer wybiera najdokładniejsze urządzenie
+// (np. telefon z GPS zamiast laptopa z pozycją z Wi-Fi).
+const CLIENT_ID = sessionStorage.getItem("clientId") || Math.random().toString(36).slice(2, 10);
+sessionStorage.setItem("clientId", CLIENT_ID);
+const DEVICE = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) ? "telefon" : "komputer";
+
 function sendPosition(lat, lon, accuracy_m, source) {
-  return postJSON("/api/station/position", { lat, lon, accuracy_m, source });
+  return postJSON("/api/station/position", {
+    lat, lon, accuracy_m, source, client: CLIENT_ID, device: DEVICE,
+    client_t: Date.now() / 1000,     // czas urządzenia - Raspberry bez internetu nie zna godziny
+  });
 }
 
 function hint(text) { $("station-hint").textContent = text || ""; }
@@ -158,17 +168,22 @@ function hint(text) { $("station-hint").textContent = text || ""; }
 function startGps() {
   if (!("geolocation" in navigator)) { hint("Ta przeglądarka nie udostępnia lokalizacji."); return; }
   if (!window.isSecureContext) {
-    hint("Lokalizacja działa tylko pod adresem http://localhost:8000 (na tym samym komputerze).");
+    hint(`GPS działa tylko na stronie https:// – otwórz https://${location.hostname}:8443 ` +
+         "(serwer uruchomiony z --https).");
     return;
   }
   hint("Ustalam pozycję z GPS…");
   gpsWatch = navigator.geolocation.watchPosition(
     (p) => {
-      hint(`GPS aktywny · dokładność ±${Math.round(p.coords.accuracy)} m`);
+      const acc = Math.round(p.coords.accuracy);
       const now = Date.now();
       if (now - lastGpsSent < 3000) return;          // max co 3 s
       lastGpsSent = now;
-      sendPosition(p.coords.latitude, p.coords.longitude, p.coords.accuracy, "gps");
+      sendPosition(p.coords.latitude, p.coords.longitude, p.coords.accuracy, "gps").then((r) => {
+        hint(r.accepted === false
+          ? `Twój GPS: ±${acc} m · używam dokładniejszej pozycji z: ${r.device} (±${Math.round(r.accuracy_m || 0)} m)`
+          : `GPS aktywny (${DEVICE}) · dokładność ±${acc} m`);
+      }).catch(() => {});
     },
     (err) => {
       const why = { 1: "brak zgody na lokalizację (zezwól w pasku adresu)", 2: "pozycja niedostępna (bez internetu Windows często jej nie zna)", 3: "przekroczony czas" }[err.code] || err.message;
@@ -179,6 +194,97 @@ function startGps() {
     },
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 },
   );
+}
+
+// ---------- ekran nie gaśnie (telefon z wygaszonym ekranem przestaje podawać GPS) ----------
+
+let wakeLock = null;
+async function keepScreenOn() {
+  if (!("wakeLock" in navigator) || document.visibilityState !== "visible" || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  } catch (e) { /* np. tryb oszczędzania baterii - nic nie robimy */ }
+}
+document.addEventListener("visibilitychange", keepScreenOn);
+document.addEventListener("click", keepScreenOn);   // część przeglądarek wymaga dotknięcia ekranu
+keepScreenOn();
+
+// ---------- kompas telefonu (do strzałki kierunku) ----------
+
+let heading = null;   // w stopniach od północy, null = brak kompasu
+function onOrientation(e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;           // iPhone
+  else if (e.absolute && typeof e.alpha === "number") h = 360 - e.alpha;                 // Android
+  if (h == null) return;
+  const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
+  heading = (h + screenAngle + 360) % 360;
+  if (lastSnapshot) renderNear(lastSnapshot);
+}
+if ("ondeviceorientationabsolute" in window) window.addEventListener("deviceorientationabsolute", onOrientation);
+else window.addEventListener("deviceorientation", onOrientation);
+function enableCompass() {   // iPhone pyta o zgodę dopiero po dotknięciu
+  if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+    DeviceOrientationEvent.requestPermission().catch(() => {});
+  }
+}
+
+// ---------- panel "Jak blisko jesteś" ----------
+
+const DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const DIR_NAMES = { N: "północ", NE: "północny wschód", E: "wschód", SE: "południowy wschód",
+                    S: "południe", SW: "południowy zachód", W: "zachód", NW: "północny zachód" };
+const dirOf = (deg) => DIRS[Math.round(deg / 45) % 8];
+
+// Panel trzyma się jednego nadajnika (kliknięty na liście albo pierwszy aktywny),
+// żeby nie przeskakiwał przy każdej wiadomości od innego nadajnika.
+let nearId = null;
+function nearTarget(nodes) {
+  if (!nodes.length) return null;
+  const byId = (id) => nodes.find((n) => n.id === id);
+  const keep = byId(selectedNode) || (byId(nearId) && !byId(nearId).lost ? byId(nearId) : null);
+  const n = keep || nodes.find((x) => !x.lost) || nodes[0];
+  nearId = n.id;
+  return n;
+}
+
+function renderNear(s) {
+  const box = $("near");
+  const n = nearTarget(s.nodes);
+  if (!n) { box.hidden = true; return; }
+  box.hidden = false;
+  box.classList.toggle("lost", n.lost);
+  const me = s.station.position;
+  const fresh = me && s.station.position_age_s != null && s.station.position_age_s < 30;
+  const gps = n.gps_distance_m != null;
+  const dist = gps ? n.gps_distance_m : n.distance_m;
+
+  $("near-name").innerHTML = `${n.name} ${typeBadge(n.emergency, n.lost ? "Utracony sygnał" : n.emergency_label)}`;
+  $("near-dist").textContent = dist == null ? "—" : gps ? fmtDist(dist).replace("~", "") : fmtDist(dist);
+
+  let how, arrow = false, rot = 0;
+  if (gps) {
+    const d = dirOf(n.bearing_deg);
+    how = `kierunek: <b>${DIR_NAMES[d]}</b> (${n.bearing_deg}°) · z GPS nadajnika`;
+    arrow = true;
+    rot = heading == null ? n.bearing_deg : n.bearing_deg - heading;
+  } else {
+    const t = n.rssi_trend_db;
+    const trend = t == null ? "zbieram pomiary…"
+      : t >= 2 ? `<b class="warm">sygnał rośnie – cieplej</b> (+${t} dB)`
+      : t <= -2 ? `<b class="cold">sygnał słabnie – zimniej</b> (${t} dB)`
+      : "sygnał bez zmian";
+    how = `odległość szacowana z siły sygnału (±50%) · ${trend}`;
+  }
+  $("near-how").innerHTML = how;
+  const arr = $("near-arrow");
+  arr.hidden = !arrow;
+  arr.style.transform = `rotate(${rot}deg)`;
+  arr.title = heading == null ? "strzałka względem północy (góra = północ)" : "strzałka względem kierunku telefonu";
+  $("near-me").textContent = !me ? "Brak Twojej pozycji – włącz GPS"
+    : `Twój GPS: ±${Math.round(me.accuracy_m || 0)} m (${me.device || "?"})${fresh ? "" : " · nieaktualny!"}` +
+      (arrow ? (heading == null ? " · góra = północ" : " · kompas włączony") : "");
 }
 
 $("btn-center").addEventListener("click", () => {
@@ -202,6 +308,8 @@ $("range").addEventListener("change", (e) => {
 function render(s) {
   lastSnapshot = s;
   renderStation(s.station);
+  renderNear(s);
+  StationMap.setTrack(s.station.track || []);
   renderReceiver(s.receiver, s.now);
   renderNodes(s.nodes, s.now);
   renderFeed(s.feed, s.emergency_types, s.recording);
@@ -216,10 +324,10 @@ function connect() {
   es.addEventListener("reception", () => {
     const r = $("radar");
     r.classList.remove("flash"); void r.offsetWidth; r.classList.add("flash");
-    fetch("/api/state").then((res) => res.json()).then(render);   // pokaż od razu, bez czekania na snapshot
+    fetch("/api/state").then((res) => res.json()).then(render).catch(() => {});   // pokaż od razu, bez czekania na snapshot
   });
-  es.addEventListener("event", () => fetch("/api/state").then((r) => r.json()).then(render));
-  es.addEventListener("station", () => fetch("/api/state").then((r) => r.json()).then(render));
+  es.addEventListener("event", () => fetch("/api/state").then((r) => r.json()).then(render).catch(() => {}));
+  es.addEventListener("station", () => fetch("/api/state").then((r) => r.json()).then(render).catch(() => {}));
   es.onerror = () => { $("conn-banner").hidden = false; };   // EventSource sam łączy się ponownie
 }
 
@@ -228,7 +336,13 @@ $("node-list").addEventListener("click", (e) => {
   if (!li) return;
   selectedNode = Number(li.dataset.id);
   StationMap.focus(selectedNode);
-  if (lastSnapshot) renderNodes(lastSnapshot.nodes, lastSnapshot.now);
+  if (lastSnapshot) { renderNodes(lastSnapshot.nodes, lastSnapshot.now); renderNear(lastSnapshot); }
+});
+
+$("near").addEventListener("click", () => {
+  enableCompass();
+  const n = lastSnapshot && nearTarget(lastSnapshot.nodes);
+  if (n) StationMap.focus(n.id);
 });
 
 StationMap.init();
