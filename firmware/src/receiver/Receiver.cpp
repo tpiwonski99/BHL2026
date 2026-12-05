@@ -4,9 +4,6 @@
 
 namespace firmware {
 
-// Nadajnik wysyła dokładnie 6 bajtów - jeśli ktoś zmieni Message, kompilacja nas ostrzeże.
-static_assert(sizeof(Message) == 6, "Message musi miec 6 bajtow (tak samo w nadajniku i odbiorniku)");
-
 volatile bool Receiver::s_packetReceived = false;
 
 void IRAM_ATTR Receiver::onPacketReceived() {
@@ -131,13 +128,23 @@ void Receiver::printPacket(const Message& msg, float rssi, float snr) {
     }
 
     // Linia dla człowieka (aplikacja na Raspberry ją pomija).
-    Serial.printf("[RX %u] OD TX=%u | typ=%s (%u) | seq=%u | RSSI=%.1f dBm (sr=%.1f) | SNR=%.1f dB | ~%.1f m\n",
+    Serial.printf("[RX %u] OD TX=%u | typ=%s (%u) | seq=%u | RSSI=%.1f dBm (sr=%.1f) | SNR=%.1f dB | ~%.1f m",
                   _config.deviceId, msg.deviceId, typeName, msg.messageType,
                   msg.seq, rssi, getAverageRssi(), snr, estimateDistanceMeters());
+    if (msg.gpsFix) {
+        Serial.printf(" | GPS %.7f, %.7f (sat %u)\n", msg.latE7 / 1e7, msg.lonE7 / 1e7, msg.satellites);
+    } else {
+        Serial.printf(" | GPS: brak (sat %u)\n", msg.satellites);
+    }
 
     // Linia dla aplikacji na Raspberry (base-station) - jeden JSON w jednej linii.
-    Serial.printf("{\"node\":%u,\"seq\":%u,\"type\":%u,\"rssi\":%.1f,\"snr\":%.1f}\n",
-                  msg.deviceId, msg.seq, msg.messageType, rssi, snr);
+    // lat/lon dopisujemy tylko, gdy nadajnik zna swoją pozycję.
+    Serial.printf("{\"node\":%u,\"seq\":%u,\"type\":%u,\"rssi\":%.1f,\"snr\":%.1f,\"fix\":%u,\"sat\":%u",
+                  msg.deviceId, msg.seq, msg.messageType, rssi, snr, msg.gpsFix, msg.satellites);
+    if (msg.gpsFix) {
+        Serial.printf(",\"lat\":%.7f,\"lon\":%.7f", msg.latE7 / 1e7, msg.lonE7 / 1e7);
+    }
+    Serial.println("}");
 }
 
 } // namespace firmware

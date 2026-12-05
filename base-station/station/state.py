@@ -8,11 +8,15 @@ import time
 from collections import deque
 
 from .config import Settings
-from .localization import PositionEstimator
+from .localization import PositionEstimator, haversine_m
 from .models import Reception
+from .recorder import ReceptionRecorder
 
 HISTORY_PER_NODE = 50
 EVENT_LOG_SIZE = 100
+FEED_SIZE = 100            # ostatnie wiadomości w panelu "na żywo"
+SAMPLES_PER_NODE = 2000    # pomiary (RSSI + pozycja stacji) do przyszłej lokalizacji
+SEQ_JUMP_IS_RESTART = 1000 # większy przeskok seq = raczej restart nadajnika niż zgubione pakiety
 
 
 class StationState:
@@ -29,6 +33,13 @@ class StationState:
         self.history: dict[int, deque[Reception]] = {}
         self.first_seen: dict[int, float] = {}
         self.events: deque[dict] = deque(maxlen=EVENT_LOG_SIZE)
+
+        # Statystyki odbioru per nadajnik: ile doszło, ile zginęło (luki w seq), restarty, aktualny typ.
+        self.stats: dict[int, dict] = {}
+        # Strumień ostatnich wiadomości (z typem, odległością i pozycją stacji) + zapis do CSV.
+        self.feed: deque[dict] = deque(maxlen=FEED_SIZE)
+        self.samples: dict[int, deque[dict]] = {}
+        self.recorder = ReceptionRecorder(settings.data_dir)
 
         # Pozycja stacji (odbiornika) i zasięg LoRa. Ślad pozycji przyda się do lokalizacji z kilku punktów.
         self.station: dict | None = None
@@ -48,17 +59,62 @@ class StationState:
                       f"Odbiornik {'podłączony' if connected else 'rozłączony'} ({name})")
 
     def add_reception(self, r: Reception) -> None:
+        logs: list[tuple[str, str]] = []
         with self._lock:
-            hist = self.history.setdefault(r.node, deque(maxlen=HISTORY_PER_NODE))
-            is_new = r.node not in self.first_seen
-            if is_new:
+            st = self.stats.get(r.node)
+            gap, restarted = 0, False
+            if st is None:
+                st = self.stats[r.node] = {"received": 0, "missed": 0, "restarts": 0,
+                                           "last_seq": r.seq, "type": r.type, "gps": False}
                 self.first_seen[r.node] = r.t
+                logs.append(("sos", f"SOS od {self._node_name(r.node)}: {self._label(r.type)}"))
+            else:
+                if r.seq == st["last_seq"]:
+                    return                                   # ta sama wiadomość drugi raz - pomijamy
+                if st["last_seq"] < r.seq <= st["last_seq"] + SEQ_JUMP_IS_RESTART:
+                    gap = r.seq - st["last_seq"] - 1         # luka w numerach = zgubione wiadomości
+                else:
+                    restarted = True                         # seq od nowa = nadajnik się zrestartował
+                    st["restarts"] += 1
+                    logs.append(("warn", f"{self._node_name(r.node)}: nadajnik uruchomiony ponownie (seq {r.seq})"))
+                if r.type != st["type"]:
+                    logs.append(("sos", f"{self._node_name(r.node)}: zmiana zgłoszenia na „{self._label(r.type)}”"))
+            if r.has_gps != st["gps"]:
+                if r.has_gps:
+                    logs.append(("ok", f"{self._node_name(r.node)}: pozycja z GPS ({r.sat} sat): {r.lat:.6f}, {r.lon:.6f}"))
+                elif st["received"]:
+                    logs.append(("warn", f"{self._node_name(r.node)}: GPS stracił pozycję – szacuję z RSSI"))
+                st["gps"] = r.has_gps
+            st["received"] += 1
+            st["missed"] += gap
+            st["last_seq"], st["type"] = r.seq, r.type
+
+            hist = self.history.setdefault(r.node, deque(maxlen=HISTORY_PER_NODE))
             hist.append(r)
             self.last_rx_t = r.t
             self.rx_count += 1
-        if is_new:
-            self._log("sos", f"SOS od {self._node_name(r.node)}: {self._label(r.type)}")
-        self._publish("reception", r.to_dict())
+
+            dist = self.estimator.distance_from_receiver_m(list(hist))
+            station = dict(self.station) if self.station else None
+            item = {
+                **r.to_dict(),
+                "name": self._node_name(r.node),
+                "label": self._label(r.type),
+                "distance_m": round(dist, 1) if dist is not None else None,
+                "gap": gap,
+                "restarted": restarted,
+                "station": station,
+            }
+            self.feed.append(item)
+            self.samples.setdefault(r.node, deque(maxlen=SAMPLES_PER_NODE)).append(
+                {"t": r.t, "rssi": r.rssi, "snr": r.snr, "station": station})
+
+        if gap:
+            logs.append(("warn", f"{item['name']}: zgubiono {gap} wiadomość(i) przed seq {r.seq}"))
+        for level, text in logs:
+            self._log(level, text)
+        self.recorder.write(item)
+        self._publish("reception", item)
 
     def set_station_position(self, lat: float, lon: float, accuracy_m: float | None, source: str) -> dict:
         pos = {"lat": lat, "lon": lon, "accuracy_m": accuracy_m, "source": source, "t": time.time()}
@@ -114,8 +170,11 @@ class StationState:
                 h = list(hist)
                 last = h[-1]
                 info = self.settings.nodes.get(node_id)
-                est = self.estimator.estimate(info, h)
+                est = self.estimator.estimate(info, h, self.station)
                 dist = self.estimator.distance_from_receiver_m(h)
+                gps_dist = None
+                if est and est.method == "gps" and self.station:
+                    gps_dist = haversine_m(self.station["lat"], self.station["lon"], est.lat, est.lon)
                 nodes.append({
                     "id": node_id,
                     "name": self._node_name(node_id),
@@ -125,11 +184,17 @@ class StationState:
                     "last_seq": last.seq,
                     "rssi": last.rssi,
                     "snr": last.snr,
-                    "rx_count": len(h),
+                    "rx_count": self.stats[node_id]["received"],
+                    "missed": self.stats[node_id]["missed"],
+                    "loss_pct": round(100 * self.stats[node_id]["missed"] /
+                                      max(1, self.stats[node_id]["received"] + self.stats[node_id]["missed"]), 1),
+                    "restarts": self.stats[node_id]["restarts"],
                     "first_seen": self.first_seen[node_id],
                     "last_seen": last.t,
                     "lost": now - last.t > self.settings.node_lost_s,
                     "distance_m": round(dist, 1) if dist is not None else None,
+                    "gps": {"fix": last.has_gps, "sat": last.sat, "lat": last.lat, "lon": last.lon},
+                    "gps_distance_m": round(gps_dist, 1) if gps_dist is not None else None,
                     "estimate": est.to_dict() if est else None,
                     "rssi_history": [r.rssi for r in h[-30:]],
                 })
@@ -149,6 +214,9 @@ class StationState:
                 },
                 "nodes": sorted(nodes, key=lambda n: -n["last_seen"]),
                 "registry": [vars(n) for n in self.settings.nodes.values()],
+                "emergency_types": {str(k): v for k, v in self.settings.emergency_labels.items()},
+                "feed": list(self.feed)[-60:][::-1],
+                "recording": str(self.recorder.current_file.name) if self.recorder.current_file else None,
                 "events": list(self.events)[-30:][::-1],
             }
 

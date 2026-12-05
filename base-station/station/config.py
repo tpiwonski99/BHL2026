@@ -29,9 +29,10 @@ class Settings:
     rx_timeout_s: float = 10.0
     node_lost_s: float = 30.0
 
-    # Model RSSI -> odległość (do kalibracji w terenie)
-    rssi_at_1m_dbm: float = -40.0
-    path_loss_exponent: float = 2.7
+    # Model RSSI -> odległość. Skalibrowane miarką (TX 0 dBm): 1 m -> -42 dBm, 2 m -> -49 dBm.
+    # Muszą być takie same jak rssiAt1m / pathLossExponent w firmware/include/common/config.h
+    rssi_at_1m_dbm: float = -42.0
+    path_loss_exponent: float = 2.3
 
     # Zasięg LoRa rysowany wokół stacji (zmienny suwakiem w interfejsie)
     lora_range_m: float = 1500.0
@@ -47,7 +48,7 @@ class Settings:
     host: str = "0.0.0.0"
     port: int = 8000
 
-    data_dir: Path = BASE_DIR / "data"    # dane robocze: pozycja stacji, kafelki (poza gitem)
+    data_dir: Path = BASE_DIR / "data"    # dane robocze: pozycja stacji, kafelki, zapis pomiarów (poza gitem)
 
     nodes_file: Path = DEFAULT_NODES_FILE
     emergency_labels: dict[int, str] = field(default_factory=dict)

@@ -1,16 +1,16 @@
 // Mapa: kontur Polski z województwami (offline, z lokalnego GeoJSON) + szczegółowa mapa ulic
 // w obszarze zasięgu stacji (kafelki OSM przez lokalną pamięć podręczną /tiles).
-// Publiczne API: init, setRegistry, updateNodes, setStation, centerStation, startPick, cancelPick, focus
+// Publiczne API: init, setRegistry, updateNodes, setStation, centerStation, focus
 const StationMap = (() => {
   const STREET_MIN_ZOOM = 11;
   let map;
   const markers = new Map();          // node id -> L.marker
   const circles = new Map();          // node id -> L.circle (obszar niepewności)
+  const lines = new Map();            // node id -> linia stacja -> nadajnik (gdy pozycja z GPS)
   const registryMarkers = new Map();
 
   let stationMarker = null, accuracyCircle = null, rangeCircle = null, streetLayer = null;
   let streetBoundsKey = "";
-  let pickCallback = null;
 
   function init() {
     map = L.map("map", {
@@ -49,12 +49,6 @@ const StationMap = (() => {
     map.on("zoomend", () => {
       document.getElementById("map").classList.toggle("zoomed-in", map.getZoom() >= 10);
     });
-    map.on("click", (e) => {
-      if (!pickCallback) return;
-      const cb = pickCallback;
-      cancelPick();
-      cb(e.latlng);
-    });
   }
 
   function icon(kind) {
@@ -73,7 +67,7 @@ const StationMap = (() => {
     const first = !stationMarker;
     const ll = [pos.lat, pos.lon];
     const popup = `<b>Stacja bazowa</b><br>${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}<br>` +
-      `<span class="muted">${pos.source === "gps" ? "GPS" : "wskazana na mapie"}` +
+      `<span class="muted">${pos.source === "gps" ? "GPS" : "ostatnia zapisana"}` +
       `${pos.accuracy_m ? ` · ±${Math.round(pos.accuracy_m)} m` : ""}</span>`;
 
     if (first) {
@@ -116,18 +110,6 @@ const StationMap = (() => {
     return true;
   }
 
-  function startPick(cb) {
-    pickCallback = cb;
-    document.getElementById("map").classList.add("picking");
-    document.getElementById("pick-hint").hidden = false;
-  }
-
-  function cancelPick() {
-    pickCallback = null;
-    document.getElementById("map").classList.remove("picking");
-    document.getElementById("pick-hint").hidden = true;
-  }
-
   // ---------- nadajniki ----------
 
   // Zarejestrowane nadajniki, od których jeszcze nic nie przyszło (szare kropki).
@@ -146,38 +128,70 @@ const StationMap = (() => {
     }
   }
 
+  // Punkt na okręgu o promieniu r (metry) na północ od środka - tam stawiamy znacznik nadajnika,
+  // gdy znamy tylko odległość od stacji (kierunek nieznany).
+  function northOf(lat, lon, r) { return [lat + r / 111320, lon]; }
+
   function updateNodes(nodes) {
     for (const n of nodes) {
-      if (!n.estimate) continue;   // nieznany nadajnik – brak pozycji startowej
-      const pos = [n.estimate.lat, n.estimate.lon];
+      if (!n.estimate) continue;   // nieznany nadajnik i brak pozycji stacji
+      const e = n.estimate;
+      const ring = e.method === "ring";
+      const center = [e.lat, e.lon];
+      const pos = ring ? northOf(e.lat, e.lon, e.radius_m) : center;
       const kind = n.lost ? "lost" : "sos";
+      const color = n.lost ? "#f5a524" : "#ff4d4f";
+      const gps = e.method === "gps";
+      const where = gps
+        ? `<b style="color:#7ee0a5">Pozycja z GPS nadajnika</b> (${n.gps ? n.gps.sat : "?"} sat, sprzed ${Math.round(e.age_s || 0)} s)` +
+          (n.gps_distance_m != null ? `<br>${n.gps_distance_m} m od stacji wg GPS` : "") +
+          (n.distance_m != null ? ` · ~${n.distance_m} m wg RSSI` : "")
+        : ring
+        ? `ok. ${e.radius_m} m od stacji – gdzieś na czerwonym okręgu (kierunek jeszcze nieznany)`
+        : e.method === "registry" ? "pozycja startowa z rejestru" : e.method;
       const popup =
-        `<b>${n.name}</b><br>${n.emergency_label}<br>` +
+        `<b>${n.name}</b><br>${n.emergency_label} · wiadomość #${n.last_seq}<br>` +
         `RSSI ${n.rssi} dBm · SNR ${n.snr} dB<br>` +
-        `<span class="muted">Pozycja: ${n.estimate.method === "registry" ? "startowa z rejestru" : n.estimate.method}</span>`;
+        `<span class="muted">${where}</span>`;
+      const style = ring
+        ? { color, weight: 2, fillOpacity: 0.03, dashArray: "6 5", interactive: false }
+        : gps
+        ? { color: "#7ee0a5", weight: 2, fillOpacity: 0.2, dashArray: null, interactive: false }
+        : { color, weight: 1, fillOpacity: 0.08, dashArray: "4 4", interactive: false };
 
       if (!markers.has(n.id)) {
         markers.set(n.id, L.marker(pos, { icon: icon(kind), zIndexOffset: 1000 }).bindPopup(popup).addTo(map));
-        circles.set(n.id, L.circle(pos, {
-          radius: n.estimate.radius_m, color: "#ff4d4f", weight: 1, fillOpacity: 0.08, dashArray: "4 4",
-          interactive: false,
-        }).addTo(map));
+        circles.set(n.id, L.circle(center, { radius: e.radius_m, ...style }).addTo(map));
       } else {
         const m = markers.get(n.id);
         m.setLatLng(pos).setIcon(icon(kind));
         m.getPopup().setContent(popup);
-        circles.get(n.id).setLatLng(pos).setRadius(n.estimate.radius_m)
-          .setStyle({ color: n.lost ? "#f5a524" : "#ff4d4f" });
+        circles.get(n.id).setLatLng(center).setRadius(e.radius_m).setStyle(style);
+      }
+
+      // Z GPS znamy kierunek: kreska od stacji do nadajnika
+      const showLine = gps && stationMarker;
+      if (showLine) {
+        const pts = [stationMarker.getLatLng(), center];
+        if (!lines.has(n.id)) {
+          lines.set(n.id, L.polyline(pts, { color: "#7ee0a5", weight: 2, opacity: 0.8, dashArray: "2 6", interactive: false }).addTo(map));
+        } else {
+          lines.get(n.id).setLatLngs(pts);
+        }
+      } else if (lines.has(n.id)) {
+        lines.get(n.id).remove();
+        lines.delete(n.id);
       }
     }
   }
 
   function focus(id) {
-    const m = markers.get(id);
+    const m = markers.get(id), c = circles.get(id);
     if (!m) return;
-    map.flyTo(m.getLatLng(), Math.max(map.getZoom(), 15), { duration: 0.8 });
+    if (c) map.flyToBounds(c.getBounds().extend(m.getLatLng()), { padding: [60, 60], maxZoom: 19, duration: 0.8 });
+    else map.flyTo(m.getLatLng(), Math.max(map.getZoom(), 15), { duration: 0.8 });
     m.openPopup();
   }
 
-  return { init, setRegistry, updateNodes, setStation, centerStation, startPick, cancelPick, focus };
+  return { init, setRegistry, updateNodes, setStation, centerStation, focus };
 })();

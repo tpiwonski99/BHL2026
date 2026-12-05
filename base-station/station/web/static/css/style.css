@@ -55,7 +55,8 @@ h1, h2 { margin: 0; font-weight: 600; }
 
 /* ---------- układ ---------- */
 .layout { display: grid; grid-template-columns: 1fr 380px; height: calc(100% - 72px); }
-.map-wrap { position: relative; }
+.map-wrap { display: flex; flex-direction: column; min-height: 0; }
+.map-area { position: relative; flex: 1; min-height: 0; }
 #map { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #0f1822 0%, #0a0f15 70%); }
 .sidebar {
   display: flex; flex-direction: column; gap: 14px; padding: 16px;
@@ -128,13 +129,49 @@ h1, h2 { margin: 0; font-weight: 600; }
 .spark { width: 100%; height: 28px; margin-top: 8px; }
 .spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 
+.node-meta + .node-meta { margin-top: 6px; }
+.node-meta .bad { color: var(--warn); }
+.type-badge {
+  display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase;
+  padding: 2px 8px; border-radius: 6px; color: var(--tc); background: color-mix(in srgb, var(--tc) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tc) 45%, transparent); white-space: nowrap;
+}
+.node.lost .type-badge { --tc: var(--warn) !important; }
+
+/* ---------- wiadomości na żywo ---------- */
+.feed-panel {
+  height: 250px; flex: none; display: flex; flex-direction: column; padding: 12px 16px 8px;
+  border-top: 1px solid var(--line); background: var(--bg);
+}
+.feed-panel .card-head { margin-bottom: 8px; }
+.feed-head-right { display: flex; gap: 12px; align-items: center; }
+.type-legend { display: flex; gap: 6px; }
+.feed-scroll { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.feed { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.feed th {
+  position: sticky; top: 0; z-index: 1; background: var(--panel); color: var(--muted); font-weight: 500;
+  font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; text-align: left; padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.feed td { padding: 6px 12px; border-bottom: 1px solid #172230; white-space: nowrap; }
+.feed tr.empty td { color: var(--muted); padding: 14px 12px; }
+.feed td.muted { color: var(--muted); }
+.feed .note { color: var(--warn); font-size: 12px; }
+.gps-ok { color: #7ee0a5; font-weight: 600; }
+.gps-no { color: var(--muted); }
+.node-gps { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.node-gps b { color: #7ee0a5; font-weight: 600; }
+.lg-gps { background: #7ee0a5; }
+.feed tr.new { animation: row-in 1.6s ease-out; }
+@keyframes row-in { from { background: rgba(58,160,255,.22); } to { background: transparent; } }
+
 /* ---------- dziennik ---------- */
 .log-card { max-height: 210px; display: flex; flex-direction: column; }
 .log { list-style: none; margin: 0; padding: 0; overflow-y: auto; font-size: 12.5px; }
 .log li { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid #1a2530; }
 .log time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .log .sos { color: #ff8a8a; }
-.log .error { color: var(--warn); }
+.log .error, .log .warn { color: var(--warn); }
 .log .ok { color: #7ee0a5; }
 
 /* ---------- mapa ---------- */
@@ -176,6 +213,7 @@ h1, h2 { margin: 0; font-weight: 600; }
 @keyframes flash { from { opacity: 1; transform: scale(1.3); } to { opacity: .5; transform: scale(1); } }
 
 @media (max-width: 1000px) {
-  .layout { grid-template-columns: 1fr; grid-template-rows: 55vh auto; height: auto; }
+  .layout { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; }
+  .map-area { height: 55vh; flex: none; }
   .topbar-right .stat { display: none; }
 }
