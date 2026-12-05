@@ -28,9 +28,6 @@ namespace firmware {
          Serial.println("Radio OK");
 
          pinMode(_config.pinSosButton, INPUT_PULLUP);
-
-         pinMode(_config.pinLed, OUTPUT);
-        digitalWrite(_config.pinLed, LOW);
     }
 
     bool Transmitter::sendSos(EmergencyType signalType)
@@ -57,4 +54,4 @@ namespace firmware {
         Serial.printf("SOS #%u wyslany\n", _seq);
         return true;
     }
-}
+}

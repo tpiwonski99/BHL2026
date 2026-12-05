@@ -28,11 +28,17 @@ namespace firmware {
         bool    useRegulatorLDO = false;    // false = wydajniejsza przetwornica DC-DC w radiu
     };
 
-    struct ReceiverConfig { 
+    struct ReceiverConfig {
         RadioConfig radioConf{};
 
         uint16_t deviceId = 100;          // numer odbiornika w sieci
 
+        // --- Szacowanie odległości z siły sygnału (RSSI) ---
+        uint8_t rssiWindow       = 5;       // z ilu ostatnich pomiarów liczymy średnie RSSI (max 32)
+        float   rssiAt1m         = -42.0f;  // RSSI z 1 m od nadajnika [dBm] - do kalibracji
+        float   pathLossExponent = 2.3f;    // jak szybko słabnie sygnał: 2 = otwarta przestrzeń, 3-4 = budynki
+
+        int16_t filterSenderId = -1;      // -1 = słuchamy wszystkich nadajników, np. 1 = tylko nadajnik nr 1
     };
 
 
@@ -42,6 +48,5 @@ namespace firmware {
         uint16_t deviceId = 1;            // numer nadajnika - odbiornik wie, kto wysłał
 
         uint8_t pinSosButton = 21;        // D6
-        uint8_t pinLed = 20;              // D7
     };
 }
