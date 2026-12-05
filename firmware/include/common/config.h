@@ -48,5 +48,9 @@ namespace firmware {
         uint16_t deviceId = 1;            // numer nadajnika - odbiornik wie, kto wysłał
 
         uint8_t pinSosButton = 21;        // D6
+
+        // --- Moduł GPS (NEO-6M): podłączony tylko przewód TX modułu -> D7 ---
+        uint8_t  pinGpsRx = 20;           // D7 - ESP odbiera tu dane z GPS (TX modułu)
+        uint32_t gpsBaud  = 9600;         // NEO-6M domyślnie nadaje z prędkością 9600
     };
 }

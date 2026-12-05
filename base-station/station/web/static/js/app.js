@@ -9,6 +9,14 @@ const STATUS = {
 
 let lastSnapshot = null;
 let selectedNode = null;
+const seenFeed = new Set();   // wiadomości już pokazane (żeby podświetlać tylko nowe)
+
+// Kolor typu zgłoszenia (numer = EmergencyType z firmware'u; nazwy w config/nodes.json)
+const TYPE_COLORS = { 1: "#ff9f43", 2: "#ff4d4f" };
+const typeColor = (t) => TYPE_COLORS[t] || "#b07cff";
+const typeBadge = (t, label) => `<span class="type-badge" style="--tc:${typeColor(t)}">${label}</span>`;
+const gpsCell = (fix, sat) => fix ? `<span class="gps-ok">✓ ${sat} sat</span>` : `<span class="gps-no">brak (${sat} sat)</span>`;
+const fmtDist = (m) => (m == null ? "—" : m < 10 ? `~${m.toFixed(1)} m` : `~${Math.round(m)} m`);
 
 function ago(t, now) {
   if (!t) return "—";
@@ -59,18 +67,55 @@ function renderNodes(nodes, now) {
     return;
   }
   list.innerHTML = nodes.map((n) => `
-    <li class="node ${n.lost ? "lost" : ""} ${selectedNode === n.id ? "selected" : ""}" data-id="${n.id}">
+    <li class="node ${n.lost ? "lost" : ""} ${selectedNode === n.id ? "selected" : ""}" data-id="${n.id}"
+        style="border-left-color:${n.lost ? "" : typeColor(n.emergency)}">
       <div class="node-top">
         <span class="node-name">${n.name}</span>
-        <span class="node-type">${n.lost ? "Utracony sygnał" : n.emergency_label}</span>
+        ${typeBadge(n.emergency, n.lost ? "Utracony sygnał" : n.emergency_label)}
       </div>
       <div class="node-meta">
         <div>RSSI<b>${n.rssi} dBm</b></div>
-        <div>Odległość<b>${n.distance_m != null ? "~" + Math.round(n.distance_m) + " m" : "—"}</b></div>
+        <div>Odległość<b>${fmtDist(n.distance_m)}</b></div>
         <div>Ostatnio<b>${ago(n.last_seen, now)}</b></div>
       </div>
+      <div class="node-meta">
+        <div>SNR<b>${n.snr} dB</b></div>
+        <div>Odebrano<b>${n.rx_count}</b></div>
+        <div>Zgubiono<b class="${n.missed ? "bad" : ""}">${n.missed} (${n.loss_pct}%)</b></div>
+      </div>
+      <div class="node-gps">${n.gps && n.gps.fix
+        ? `GPS: <b>${n.gps.lat.toFixed(6)}, ${n.gps.lon.toFixed(6)}</b> · ${n.gps.sat} sat` +
+          (n.gps_distance_m != null ? ` · ${fmtDist(n.gps_distance_m).replace("~", "")} od stacji` : "")
+        : `GPS: brak pozycji${n.gps ? ` (${n.gps.sat} sat)` : ""} – odległość szacowana z RSSI`}</div>
       ${sparkline(n.rssi_history)}
     </li>`).join("");
+}
+
+function renderFeed(feed, types, recording) {
+  $("type-legend").innerHTML = Object.entries(types).map(([t, label]) => typeBadge(Number(t), label)).join("");
+  $("recording").textContent = recording ? `Zapis: data/receptions/${recording}` : "Zapis: —";
+  if (!feed.length) return;
+  const firstRender = seenFeed.size === 0;
+  $("feed-body").innerHTML = feed.map((m) => {
+    const key = `${m.node}:${m.seq}:${m.t}`;
+    const fresh = !firstRender && !seenFeed.has(key);
+    seenFeed.add(key);
+    let note = "";
+    if (m.gap) note = `zgubiono ${m.gap}`;
+    else if (m.restarted) note = "restart nadajnika";
+    return `<tr class="${fresh ? "new" : ""}">
+      <td class="muted">${clock(m.t)}</td>
+      <td>${m.name}</td>
+      <td>${typeBadge(m.type, m.label)}</td>
+      <td>#${m.seq}</td>
+      <td>${m.rssi.toFixed(1)} dBm</td>
+      <td>${m.snr.toFixed(1)} dB</td>
+      <td>${gpsCell(m.fix && m.lat != null, m.sat || 0)}</td>
+      <td>${fmtDist(m.distance_m)}</td>
+      <td class="note">${note}</td>
+    </tr>`;
+  }).join("");
+  if (seenFeed.size > 1000) seenFeed.clear();
 }
 
 function renderLog(events) {
@@ -107,23 +152,16 @@ function sendPosition(lat, lon, accuracy_m, source) {
 
 function hint(text) { $("station-hint").textContent = text || ""; }
 
-function toggleGps() {
-  if (gpsWatch !== null) {
-    navigator.geolocation.clearWatch(gpsWatch);
-    gpsWatch = null;
-    $("btn-gps").classList.remove("active");
-    $("btn-gps").textContent = "Użyj GPS";
-    hint("");
-    return;
-  }
-  if (!("geolocation" in navigator)) { hint("Ta przeglądarka nie udostępnia lokalizacji. Wskaż pozycję na mapie."); return; }
+// GPS startuje sam po otwarciu strony i działa cały czas.
+// Gdy lokalizacja jest niedostępna, próbujemy ponownie co 10 s
+// (na mapie zostaje ostatnia zapisana pozycja).
+function startGps() {
+  if (!("geolocation" in navigator)) { hint("Ta przeglądarka nie udostępnia lokalizacji."); return; }
   if (!window.isSecureContext) {
-    hint("Lokalizacja działa tylko pod adresem http://localhost:8000 (na tym samym komputerze). Wskaż pozycję na mapie.");
+    hint("Lokalizacja działa tylko pod adresem http://localhost:8000 (na tym samym komputerze).");
     return;
   }
-  hint("Ustalam pozycję…");
-  $("btn-gps").classList.add("active");
-  $("btn-gps").textContent = "Śledzę GPS";
+  hint("Ustalam pozycję z GPS…");
   gpsWatch = navigator.geolocation.watchPosition(
     (p) => {
       hint(`GPS aktywny · dokładność ±${Math.round(p.coords.accuracy)} m`);
@@ -133,24 +171,21 @@ function toggleGps() {
       sendPosition(p.coords.latitude, p.coords.longitude, p.coords.accuracy, "gps");
     },
     (err) => {
-      const why = { 1: "brak zgody na lokalizację", 2: "pozycja niedostępna (bez internetu Windows często jej nie zna)", 3: "przekroczony czas" }[err.code] || err.message;
-      hint(`GPS: ${why}. Możesz wskazać pozycję na mapie.`);
-      toggleGps();
-      hint(`GPS: ${why}. Możesz wskazać pozycję na mapie.`);
+      const why = { 1: "brak zgody na lokalizację (zezwól w pasku adresu)", 2: "pozycja niedostępna (bez internetu Windows często jej nie zna)", 3: "przekroczony czas" }[err.code] || err.message;
+      navigator.geolocation.clearWatch(gpsWatch);
+      gpsWatch = null;
+      hint(`GPS: ${why}. Ponawiam za 10 s…`);
+      setTimeout(startGps, 10000);
     },
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 },
   );
 }
 
-$("btn-gps").addEventListener("click", toggleGps);
-$("btn-pick").addEventListener("click", () => {
-  if (gpsWatch !== null) toggleGps();
-  StationMap.startPick((ll) => sendPosition(ll.lat, ll.lng, null, "manual").then(() => hint("")));
-});
 $("btn-center").addEventListener("click", () => {
-  if (!StationMap.centerStation()) hint("Najpierw ustaw pozycję stacji.");
+  if (!StationMap.centerStation()) hint("Czekam na pozycję z GPS.");
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") StationMap.cancelPick(); });
+
+startGps();
 
 $("range").addEventListener("input", (e) => {
   draggingRange = true;
@@ -169,6 +204,7 @@ function render(s) {
   renderStation(s.station);
   renderReceiver(s.receiver, s.now);
   renderNodes(s.nodes, s.now);
+  renderFeed(s.feed, s.emergency_types, s.recording);
   renderLog(s.events);
   StationMap.updateNodes(s.nodes);
   StationMap.setRegistry(s.registry, new Set(s.nodes.map((n) => n.id)));
@@ -180,6 +216,7 @@ function connect() {
   es.addEventListener("reception", () => {
     const r = $("radar");
     r.classList.remove("flash"); void r.offsetWidth; r.classList.add("flash");
+    fetch("/api/state").then((res) => res.json()).then(render);   // pokaż od razu, bez czekania na snapshot
   });
   es.addEventListener("event", () => fetch("/api/state").then((r) => r.json()).then(render));
   es.addEventListener("station", () => fetch("/api/state").then((r) => r.json()).then(render));

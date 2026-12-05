@@ -29,13 +29,35 @@
 
   <main class="layout">
     <section class="map-wrap">
-      <div id="map"></div>
-      <div class="pick-hint" id="pick-hint" hidden>Kliknij na mapie miejsce, w którym stoi stacja · Esc = anuluj</div>
-      <div class="map-legend">
-        <span><i class="lg lg-sos"></i>SOS aktywne</span>
-        <span><i class="lg lg-lost"></i>Utracony sygnał</span>
-        <span><i class="lg lg-idle"></i>Zarejestrowany, cisza</span>
-        <span><i class="lg lg-station"></i>Stacja i zasięg LoRa</span>
+      <div class="map-area">
+        <div id="map"></div>
+        <div class="map-legend">
+          <span><i class="lg lg-sos"></i>SOS aktywne</span>
+          <span><i class="lg lg-lost"></i>Utracony sygnał</span>
+          <span><i class="lg lg-idle"></i>Zarejestrowany, cisza</span>
+          <span><i class="lg lg-station"></i>Stacja i zasięg LoRa</span>
+          <span><i class="lg lg-gps"></i>Pozycja z GPS nadajnika</span>
+        </div>
+      </div>
+
+      <div class="feed-panel">
+        <div class="card-head">
+          <h2>Wiadomości na żywo</h2>
+          <div class="feed-head-right">
+            <span class="type-legend" id="type-legend"></span>
+            <span class="badge" id="recording" title="Każda wiadomość jest zapisywana w data/receptions/">Zapis: —</span>
+          </div>
+        </div>
+        <div class="feed-scroll">
+          <table class="feed">
+            <thead>
+              <tr><th>Czas</th><th>Nadajnik</th><th>Typ zgłoszenia</th><th>Nr (seq)</th><th>RSSI</th><th>SNR</th><th>GPS nadajnika</th><th>Odległość (RSSI)</th><th></th></tr>
+            </thead>
+            <tbody id="feed-body">
+              <tr class="empty"><td colspan="9">Czekam na pierwszą wiadomość z odbiornika…</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -59,9 +81,7 @@
             <span class="station-pos" id="station-pos">nie ustawiono</span>
           </div>
           <div class="btn-row">
-            <button class="btn" id="btn-gps" title="Pozycja z GPS / lokalizacji komputera">Użyj GPS</button>
-            <button class="btn" id="btn-pick" title="Kliknij na mapie, gdzie jest stacja">Wskaż na mapie</button>
-            <button class="btn ghost" id="btn-center" title="Przybliż do obszaru zasięgu">Pokaż</button>
+            <button class="btn ghost" id="btn-center" title="Przybliż do obszaru zasięgu">Pokaż na mapie</button>
           </div>
           <div class="muted small" id="station-hint"></div>
           <label class="range-row">

@@ -66,6 +66,14 @@ class SimulatedSource(threading.Thread):
             "rssi": round(self.rssi[node] + random.gauss(0, 3), 1),
             "snr": round(random.uniform(-5, 10), 1),
         }
+        # Nadajnik 1 ma GPS: stoi ok. 150 m na północny wschód od stacji (+ drobny szum GPS)
+        st = self.state.station
+        if node == 1 and st:
+            msg.update(fix=1, sat=7,
+                       lat=round(st["lat"] + 0.00095 + random.gauss(0, 0.00002), 7),
+                       lon=round(st["lon"] + 0.00155 + random.gauss(0, 0.00003), 7))
+        else:
+            msg.update(fix=0, sat=random.randint(0, 3))
         self.seq[node] += 1
         return json.dumps(msg)
 
@@ -83,7 +91,10 @@ class SimulatedSource(threading.Thread):
                 time.sleep(3)
                 continue
             for node in active:
-                r = Reception.from_line(self._line_for(node), time.time())
+                line = self._line_for(node)
+                if random.random() < 0.05:      # ~5% wiadomości "ginie" w eterze (test licznika strat)
+                    continue
+                r = Reception.from_line(line, time.time())
                 if r:
                     self.state.add_reception(r)
             time.sleep(3)

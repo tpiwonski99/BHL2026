@@ -10,8 +10,15 @@ namespace firmware {
 
     struct Message {
         uint8_t  networkId;      // nasz ID sieci (0x42)
-        uint8_t  messageType;    // MessageType
+        uint8_t  messageType;    // EmergencyType
         uint16_t deviceId;       // kto wysłał
         uint16_t seq;            // numer kolejny wiadomości
+        uint8_t  gpsFix;         // 1 = nadajnik zna swoją pozycję z GPS, 0 = nie (lat/lon = 0)
+        uint8_t  satellites;     // ilu satelitów widzi GPS
+        int32_t  latE7;          // szerokość geograficzna * 10 000 000 (np. 52.2334300 -> 522334300)
+        int32_t  lonE7;          // długość geograficzna  * 10 000 000
     };
+
+    // Rozmiar musi się zgadzać w nadajniku i odbiorniku (16 bajtów, bez dziur między polami).
+    static_assert(sizeof(Message) == 16, "Message musi miec 16 bajtow");
 }

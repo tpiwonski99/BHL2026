@@ -5,7 +5,8 @@
 namespace firmware {
 
     Transmitter::Transmitter(const TransmitterConfig& config) : _config(config), 
-        _radio(new Module(config.radioConf.pinNss, config.radioConf.pinDio1, config.radioConf.pinReset, config.radioConf.pinBusy))
+        _radio(new Module(config.radioConf.pinNss, config.radioConf.pinDio1, config.radioConf.pinReset, config.radioConf.pinBusy)),
+        _gps(Serial1, config.pinGpsRx, config.gpsBaud)
     {
 
     }
@@ -28,6 +29,13 @@ namespace firmware {
          Serial.println("Radio OK");
 
          pinMode(_config.pinSosButton, INPUT_PULLUP);
+
+         _gps.begin();
+    }
+
+    void Transmitter::update()
+    {
+        _gps.update();
     }
 
     bool Transmitter::sendSos(EmergencyType signalType)
@@ -36,9 +44,15 @@ namespace firmware {
 
         Message msg{};
         msg.networkId = rc.networkId;
-        msg.messageType = static_cast<uint8_t>(EmergencyType::MEDCIAL_HELP);
+        msg.messageType = static_cast<uint8_t>(signalType);
         msg.deviceId  = _config.deviceId;
         msg.seq       = _seq;
+
+        GpsFix fix = _gps.fix();
+        msg.gpsFix     = fix.valid ? 1 : 0;
+        msg.satellites = fix.satellites;
+        msg.latE7      = fix.valid ? static_cast<int32_t>(lround(fix.lat * 1e7)) : 0;
+        msg.lonE7      = fix.valid ? static_cast<int32_t>(lround(fix.lon * 1e7)) : 0;
 
         digitalWrite(rc.pinRfSw, LOW);                                    // antena: nadawanie
         int16_t state = _radio.transmit(reinterpret_cast<uint8_t*>(&msg), sizeof(msg));
@@ -51,7 +65,15 @@ namespace firmware {
 
         _seq++;
 
-        Serial.printf("SOS #%u wyslany\n", _seq);
+        if (fix.valid) {
+            Serial.printf("SOS #%u wyslany | GPS %.6f, %.6f (sat %u)\n", _seq, fix.lat, fix.lon, fix.satellites);
+        } else {
+            Serial.printf("SOS #%u wyslany | GPS: brak pozycji (sat %u, odebrano %lu znakow, %lu poprawnych GGA)\n",
+                          _seq, fix.satellites, (unsigned long)_gps.charsReceived(), (unsigned long)_gps.ggaCount());
+            Serial.printf("    satelity w zasiegu: %u, najlepszy sygnal: %u dB-Hz (0 = nic nie slychac, >25 = dobrze)\n",
+                          _gps.satellitesInView(), _gps.takeBestSnr());
+            Serial.printf("    ostatnie GGA: %s\n", _gps.lastGga()[0] ? _gps.lastGga() : "(brak - nie przyszlo zadne zdanie GGA)");
+        }
         return true;
     }
 }
