@@ -1,0 +1,43 @@
+"""Uruchomienie stacji bazowej.
+
+    python run.py --simulate                 # bez sprzętu, dane z symulatora
+    python run.py --port /dev/ttyACM0        # RPi: odbiornik LoRa przez USB
+    python run.py --port COM4                # Windows
+
+Potem otwórz w przeglądarce http://localhost:8000 (albo http://<ip-raspberry>:8000).
+"""
+from __future__ import annotations
+
+import argparse
+
+from station.config import Settings
+from station.sources import SerialSource, SimulatedSource
+from station.state import StationState
+from station.web import create_app
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Stacja bazowa LoRa SOS")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--port", help="port szeregowy odbiornika, np. /dev/ttyACM0 albo COM4")
+    src.add_argument("--simulate", action="store_true", help="dane z symulatora zamiast odbiornika")
+    p.add_argument("--baud", type=int, default=115200)
+    p.add_argument("--http-port", type=int, default=8000)
+    args = p.parse_args()
+
+    settings = Settings(serial_port=args.port, baud=args.baud, simulate=args.simulate, port=args.http_port)
+    settings.load_nodes()
+    state = StationState(settings)
+
+    if args.simulate:
+        SimulatedSource(state, sorted(settings.nodes)).start()
+    else:
+        SerialSource(state, args.port, args.baud).start()
+
+    app = create_app(state)
+    print(f"Stacja bazowa: http://localhost:{settings.port}")
+    app.run(host=settings.host, port=settings.port, threaded=True, debug=False)
+
+
+if __name__ == "__main__":
+    main()
