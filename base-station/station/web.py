@@ -11,6 +11,12 @@ from .state import StationState
 from .tiles import TileCache
 
 STATIC_DIR = Path(__file__).resolve().parent / "web" / "static"
+MOBILE_UA = ("Android", "iPhone", "iPad", "Mobile")
+
+
+def _is_phone() -> bool:
+    ua = request.headers.get("User-Agent", "")
+    return any(m in ua for m in MOBILE_UA)
 SNAPSHOT_EVERY_S = 1.0
 
 
@@ -28,15 +34,28 @@ def create_app(state: StationState) -> Flask:
 
     @app.post("/api/station/position")
     def api_station_position():
-        """Pozycja stacji: z GPS przeglądarki (source=gps) albo kliknięta na mapie (source=manual)."""
+        """Pozycja ratownika z GPS przeglądarki (telefonu albo laptopa).
+
+        client = losowy identyfikator karty przeglądarki, device = "telefon" / "komputer",
+        client_t = czas urządzenia (epoch s) - do ustawienia zegara, gdy Raspberry nie ma internetu.
+        """
         d = request.get_json(force=True)
         try:
             lat, lon = float(d["lat"]), float(d["lon"])
         except (KeyError, TypeError, ValueError):
             abort(400)
         acc = d.get("accuracy_m")
+        device = str(d.get("device") or "")[:20] or None
+        if device == "telefon" or _is_phone():
+            state.phone_seen()
+        if d.get("client_t") is not None:
+            try:
+                state.sync_clock(float(d["client_t"]), device)
+            except (TypeError, ValueError):
+                pass
         pos = state.set_station_position(lat, lon, float(acc) if acc is not None else None,
-                                         "gps" if d.get("source") == "gps" else "manual")
+                                         "gps" if d.get("source") == "gps" else "manual",
+                                         client=str(d.get("client") or "")[:40] or None, device=device)
         return jsonify(pos)
 
     @app.post("/api/station/range")
@@ -58,8 +77,12 @@ def create_app(state: StationState) -> Flask:
     @app.get("/api/stream")
     def api_stream():
         """Co sekundę pełny stan + od razu każde nowe zdarzenie."""
+        phone = _is_phone()
+
         def gen():
             q = state.subscribe()
+            if phone:
+                state.phone_seen(+1)
             try:
                 yield _sse("snapshot", state.snapshot())
                 while True:
@@ -70,6 +93,8 @@ def create_app(state: StationState) -> Flask:
                         yield _sse("snapshot", state.snapshot())
             finally:
                 state.unsubscribe(q)
+                if phone:
+                    state.phone_seen(-1)
 
         return Response(gen(), mimetype="text/event-stream",
                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

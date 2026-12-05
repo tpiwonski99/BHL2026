@@ -1,6 +1,6 @@
 // Mapa: kontur Polski z województwami (offline, z lokalnego GeoJSON) + szczegółowa mapa ulic
 // w obszarze zasięgu stacji (kafelki OSM przez lokalną pamięć podręczną /tiles).
-// Publiczne API: init, setRegistry, updateNodes, setStation, centerStation, focus
+// Publiczne API: init, setRegistry, updateNodes, setStation, setTrack, centerStation, focus
 const StationMap = (() => {
   const STREET_MIN_ZOOM = 11;
   let map;
@@ -9,7 +9,7 @@ const StationMap = (() => {
   const lines = new Map();            // node id -> linia stacja -> nadajnik (gdy pozycja z GPS)
   const registryMarkers = new Map();
 
-  let stationMarker = null, accuracyCircle = null, rangeCircle = null, streetLayer = null;
+  let stationMarker = null, accuracyCircle = null, rangeCircle = null, streetLayer = null, trackLine = null;
   let streetBoundsKey = "";
 
   function init() {
@@ -66,8 +66,8 @@ const StationMap = (() => {
     if (!pos) return false;
     const first = !stationMarker;
     const ll = [pos.lat, pos.lon];
-    const popup = `<b>Stacja bazowa</b><br>${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}<br>` +
-      `<span class="muted">${pos.source === "gps" ? "GPS" : "ostatnia zapisana"}` +
+    const popup = `<b>Ratownik z odbiornikiem</b><br>${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}<br>` +
+      `<span class="muted">${pos.source === "gps" ? `GPS (${pos.device || "przeglądarka"})` : "ostatnia zapisana"}` +
       `${pos.accuracy_m ? ` · ±${Math.round(pos.accuracy_m)} m` : ""}</span>`;
 
     if (first) {
@@ -102,6 +102,16 @@ const StationMap = (() => {
       className: "street-tiles",
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map);
+  }
+
+  // Ślad ratownika: którędy szedł z odbiornikiem (pomiary RSSI z tych miejsc są w CSV).
+  function setTrack(points) {
+    if (points.length < 2) { if (trackLine) { trackLine.remove(); trackLine = null; } return; }
+    if (!trackLine) {
+      trackLine = L.polyline(points, { color: "#3aa0ff", weight: 3, opacity: 0.55, interactive: false }).addTo(map);
+    } else {
+      trackLine.setLatLngs(points);
+    }
   }
 
   function centerStation() {
@@ -193,5 +203,5 @@ const StationMap = (() => {
     m.openPopup();
   }
 
-  return { init, setRegistry, updateNodes, setStation, centerStation, focus };
+  return { init, setRegistry, updateNodes, setStation, setTrack, centerStation, focus };
 })();

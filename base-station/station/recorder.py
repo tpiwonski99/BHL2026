@@ -13,7 +13,8 @@ from pathlib import Path
 
 COLUMNS = [
     "time", "epoch", "node", "name", "seq", "type", "type_label", "rssi_dbm", "snr_db",
-    "distance_m", "missed_before", "station_lat", "station_lon", "station_accuracy_m",
+    "distance_m", "missed_before", "station_lat", "station_lon", "station_accuracy_m", "station_age_s",
+    "station_device",
     "node_gps_fix", "node_gps_sat", "node_lat", "node_lon",
 ]
 
@@ -35,6 +36,8 @@ class ReceptionRecorder:
             item["gap"],
             st.get("lat", ""), st.get("lon", ""),
             "" if st.get("accuracy_m") is None else round(st["accuracy_m"], 1),
+            "" if not st.get("t") else round(item["t"] - st["t"], 1),   # wiek pozycji ratownika w chwili odbioru
+            st.get("device", ""),
             item.get("fix", 0), item.get("sat", 0),
             "" if item.get("lat") is None else item["lat"],
             "" if item.get("lon") is None else item["lon"],
@@ -43,8 +46,10 @@ class ReceptionRecorder:
         with self._lock:
             try:
                 self.dir.mkdir(parents=True, exist_ok=True)
-                if path.exists() and not self._header_ok(path):
-                    path = path.with_name(path.stem + "-v2.csv")   # stary plik ma inne kolumny
+                base, n = path, 1
+                while path.exists() and not self._header_ok(path):   # stary plik ma inne kolumny
+                    n += 1
+                    path = base.with_name(f"{base.stem}-v{n}.csv")
                 new = not path.exists()
                 with path.open("a", newline="", encoding="utf-8") as f:
                     w = csv.writer(f)

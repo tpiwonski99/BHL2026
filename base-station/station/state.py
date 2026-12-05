@@ -4,11 +4,11 @@ from __future__ import annotations
 import json
 import queue
 import threading
-import time
 from collections import deque
 
+from . import clock
 from .config import Settings
-from .localization import PositionEstimator, haversine_m
+from .localization import PositionEstimator, bearing_deg, haversine_m
 from .models import Reception
 from .recorder import ReceptionRecorder
 
@@ -17,6 +17,10 @@ EVENT_LOG_SIZE = 100
 FEED_SIZE = 100            # ostatnie wiadomości w panelu "na żywo"
 SAMPLES_PER_NODE = 2000    # pomiary (RSSI + pozycja stacji) do przyszłej lokalizacji
 SEQ_JUMP_IS_RESTART = 1000 # większy przeskok seq = raczej restart nadajnika niż zgubione pakiety
+STATION_STALE_S = 15.0     # pozycja ratownika starsza niż tyle sekund może zostać zastąpiona gorszą
+BETTER_FACTOR = 0.8        # inne urządzenie przejmuje pozycję, gdy jest o 20% dokładniejsze
+TRACK_IN_SNAPSHOT = 300    # ile punktów śladu ratownika wysyłamy do mapy
+PHONE_GRACE_S = 30.0       # telefon uznajemy za połączony jeszcze tyle sekund po ostatnim kontakcie
 
 
 class StationState:
@@ -41,10 +45,14 @@ class StationState:
         self.samples: dict[int, deque[dict]] = {}
         self.recorder = ReceptionRecorder(settings.data_dir)
 
-        # Pozycja stacji (odbiornika) i zasięg LoRa. Ślad pozycji przyda się do lokalizacji z kilku punktów.
+        # Pozycja stacji = pozycja ratownika z odbiornikiem (GPS telefonu albo laptopa) i zasięg LoRa.
+        # Ślad pozycji przyda się do lokalizacji z kilku punktów.
         self.station: dict | None = None
         self.station_track: deque[dict] = deque(maxlen=500)
         self.lora_range_m = settings.lora_range_m
+        # Ile telefonów ma teraz otwartą stronę (strumień na żywo) - ekranik chowa wtedy adres Wi-Fi.
+        self.phone_clients = 0
+        self.last_phone_t = 0.0
         self._station_file = settings.data_dir / "station.json"
         self._load_station()
 
@@ -116,18 +124,44 @@ class StationState:
         self.recorder.write(item)
         self._publish("reception", item)
 
-    def set_station_position(self, lat: float, lon: float, accuracy_m: float | None, source: str) -> dict:
-        pos = {"lat": lat, "lon": lon, "accuracy_m": accuracy_m, "source": source, "t": time.time()}
+    def set_station_position(self, lat: float, lon: float, accuracy_m: float | None, source: str,
+                             client: str | None = None, device: str | None = None) -> dict:
+        """Nowa pozycja ratownika. Gdy pozycję wysyła kilka urządzeń naraz (np. telefon i laptop),
+        wygrywa dokładniejsze: inne urządzenie przejmuje dopiero, gdy jest wyraźnie dokładniejsze
+        albo gdy obecne przestało wysyłać (> STATION_STALE_S)."""
+        now = clock.now()
+        pos = {"lat": lat, "lon": lon, "accuracy_m": accuracy_m, "source": source, "t": now,
+               "client": client, "device": device or "przeglądarka"}
+        log = None
         with self._lock:
-            first = self.station is None
+            cur = self.station
+            switched = bool(cur and client and cur.get("client") != client)
+            if switched and source == "gps" and cur.get("source") == "gps" and now - cur.get("t", 0) < STATION_STALE_S:
+                cur_acc = cur.get("accuracy_m") or 1e9
+                new_acc = accuracy_m if accuracy_m is not None else 1e9
+                if new_acc > cur_acc * BETTER_FACTOR:
+                    return {**cur, "accepted": False}
+            first = cur is None
             self.station = pos
-            self.station_track.append(pos)
+            self.station_track.append({"lat": lat, "lon": lon, "t": now})
+            acc = f" (±{accuracy_m:.0f} m)" if accuracy_m is not None else ""
+            if first:
+                log = f"Pozycja ratownika ustawiona ({pos['device']}){acc}: {lat:.5f}, {lon:.5f}"
+            elif switched:
+                log = f"Pozycja ratownika teraz z: {pos['device']}{acc}"
         self._save_station()
-        if first or source == "manual":
-            how = "GPS" if source == "gps" else "wskazana na mapie"
-            self._log("ok", f"Pozycja stacji ustawiona ({how}): {lat:.5f}, {lon:.5f}")
+        if log:
+            self._log("ok", log)
         self._publish("station", pos)
-        return pos
+        return {**pos, "accepted": True}
+
+    def sync_clock(self, client_t: float, device: str | None) -> None:
+        """Czas z telefonu - przydaje się, gdy Raspberry bez internetu ma zły zegar."""
+        corr = clock.sync(client_t)
+        if corr is not None:
+            dev = device or "przeglądarka"
+            self._log("ok", f"Zegar ustawiony wg urządzenia ({dev}): poprawka {corr:+.0f} s" if abs(corr) >= 1
+                      else f"Zegar zgodny z czasem urządzenia ({dev})")
 
     def set_lora_range(self, range_m: float) -> float:
         with self._lock:
@@ -139,6 +173,8 @@ class StationState:
         try:
             d = json.loads(self._station_file.read_text(encoding="utf-8"))
             self.station = d.get("station")
+            if self.station:
+                self.station["t"] = 0.0   # zapisana pozycja jest stara - każde urządzenie może ją zastąpić
             self.lora_range_m = float(d.get("lora_range_m", self.lora_range_m))
         except (OSError, ValueError):
             pass
@@ -163,7 +199,7 @@ class StationState:
         return "receiving"
 
     def snapshot(self) -> dict:
-        now = time.time()
+        now = clock.now()
         with self._lock:
             nodes = []
             for node_id, hist in self.history.items():
@@ -172,9 +208,10 @@ class StationState:
                 info = self.settings.nodes.get(node_id)
                 est = self.estimator.estimate(info, h, self.station)
                 dist = self.estimator.distance_from_receiver_m(h)
-                gps_dist = None
+                gps_dist = bearing = None
                 if est and est.method == "gps" and self.station:
                     gps_dist = haversine_m(self.station["lat"], self.station["lon"], est.lat, est.lon)
+                    bearing = bearing_deg(self.station["lat"], self.station["lon"], est.lat, est.lon)
                 nodes.append({
                     "id": node_id,
                     "name": self._node_name(node_id),
@@ -195,6 +232,8 @@ class StationState:
                     "distance_m": round(dist, 1) if dist is not None else None,
                     "gps": {"fix": last.has_gps, "sat": last.sat, "lat": last.lat, "lon": last.lon},
                     "gps_distance_m": round(gps_dist, 1) if gps_dist is not None else None,
+                    "bearing_deg": round(bearing) if bearing is not None else None,
+                    "rssi_trend_db": self.estimator.rssi_trend_db(h),
                     "estimate": est.to_dict() if est else None,
                     "rssi_history": [r.rssi for r in h[-30:]],
                 })
@@ -210,8 +249,12 @@ class StationState:
                 },
                 "station": {
                     "position": self.station,
+                    "position_age_s": round(now - self.station["t"], 1) if self.station else None,
                     "lora_range_m": self.lora_range_m,
+                    "track": [[p["lat"], p["lon"]] for p in list(self.station_track)[-TRACK_IN_SNAPSHOT:]],
+                    "clock_offset_s": round(clock.offset_s()),
                 },
+                "phone_connected": self.phone_clients > 0 or now - self.last_phone_t < PHONE_GRACE_S,
                 "nodes": sorted(nodes, key=lambda n: -n["last_seen"]),
                 "registry": [vars(n) for n in self.settings.nodes.values()],
                 "emergency_types": {str(k): v for k, v in self.settings.emergency_labels.items()},
@@ -227,6 +270,12 @@ class StationState:
         with self._lock:
             self._subscribers.append(q)
         return q
+
+    def phone_seen(self, delta: int = 0) -> None:
+        """Telefon otworzył (+1) / zamknął (-1) stronę albo wysłał pozycję (0)."""
+        with self._lock:
+            self.phone_clients = max(0, self.phone_clients + delta)
+            self.last_phone_t = clock.now()
 
     def unsubscribe(self, q: queue.Queue) -> None:
         with self._lock:
@@ -245,7 +294,7 @@ class StationState:
     # ---------- pomocnicze ----------
 
     def _log(self, level: str, text: str) -> None:
-        ev = {"t": time.time(), "level": level, "text": text}
+        ev = {"t": clock.now(), "level": level, "text": text}
         with self._lock:
             self.events.append(ev)
         self._publish("event", ev)
