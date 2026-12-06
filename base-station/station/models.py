@@ -57,11 +57,11 @@ class Reception:
 
 @dataclass
 class Estimate:
-    """Szacowana pozycja nadajnika. Na razie: pozycja startowa z rejestru."""
+    """Szacowana pozycja nadajnika."""
     lat: float
     lon: float
     radius_m: float    # promień niepewności
-    method: str        # skąd wynik: "gps", "ring" (odległość z RSSI wokół stacji), "registry"
+    method: str        # skąd wynik: "gps", "area" (pomiary z wielu miejsc), "ring" (odległość z RSSI wokół stacji), "registry"
     age_s: float | None = None   # dla "gps": ile sekund temu przyszła ta pozycja
 
     def to_dict(self) -> dict:

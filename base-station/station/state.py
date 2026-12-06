@@ -4,11 +4,12 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 from collections import deque
 
 from . import clock
 from .config import Settings
-from .localization import PositionEstimator, bearing_deg, haversine_m
+from .localization import PositionEstimator, area_progress, bearing_deg, estimate_area, haversine_m
 from .models import Reception
 from .recorder import ReceptionRecorder
 
@@ -21,6 +22,7 @@ STATION_STALE_S = 15.0     # pozycja ratownika starsza niż tyle sekund może zo
 BETTER_FACTOR = 0.8        # inne urządzenie przejmuje pozycję, gdy jest o 20% dokładniejsze
 TRACK_IN_SNAPSHOT = 300    # ile punktów śladu ratownika wysyłamy do mapy
 PHONE_GRACE_S = 30.0       # telefon uznajemy za połączony jeszcze tyle sekund po ostatnim kontakcie
+AREA_EVERY_S = 3.0         # co ile sekund przeliczamy obszar nadajników (w tle, gdy przyszły nowe pomiary)
 
 
 class StationState:
@@ -55,6 +57,12 @@ class StationState:
         self.last_phone_t = 0.0
         self._station_file = settings.data_dir / "station.json"
         self._load_station()
+
+        # Obszar nadajnika z pomiarów w wielu miejscach - liczony w osobnym wątku, żeby nie blokować odbioru.
+        self.area: dict[int, dict] = {}
+        self.area_progress: dict[int, dict] = {}
+        self._area_keys: dict[int, tuple] = {}
+        threading.Thread(target=self._area_loop, name="area", daemon=True).start()
 
     # ---------- zapisy (wołane przez źródło danych) ----------
 
@@ -188,6 +196,37 @@ class StationState:
         except OSError:
             pass
 
+    def _area_loop(self) -> None:
+        while True:
+            time.sleep(AREA_EVERY_S)
+            try:
+                self.update_areas()
+            except Exception as e:   # błąd w obliczeniach nie może zatrzymać wątku
+                print(f"Obszar: błąd obliczeń: {e!r}")
+
+    def update_areas(self) -> None:
+        """Przelicza obszar dla nadajników, od których przyszły nowe pomiary."""
+        with self._lock:
+            todo = []
+            for node, smp in self.samples.items():
+                key = (len(smp), smp[-1]["t"] if smp else 0, self.lora_range_m)
+                if key != self._area_keys.get(node):
+                    self._area_keys[node] = key
+                    todo.append((node, list(smp)))
+            search = self.lora_range_m
+        now = clock.now()
+        for node, smp in todo:
+            area = estimate_area(smp, now, search, self.settings.rssi_at_1m_dbm)
+            progress = area_progress(smp, now)
+            with self._lock:
+                first = area is not None and node not in self.area
+                if area is not None:
+                    self.area[node] = area
+                self.area_progress[node] = progress
+            if first:
+                self._log("ok", f"{self._node_name(node)}: wyznaczono obszar z pomiarów w {area['spots']} miejscach "
+                                f"(±{area['radius_m']:.0f} m)")
+
     # ---------- odczyt (API / interfejs) ----------
 
     def receiver_status(self, now: float) -> str:
@@ -206,12 +245,14 @@ class StationState:
                 h = list(hist)
                 last = h[-1]
                 info = self.settings.nodes.get(node_id)
-                est = self.estimator.estimate(info, h, self.station)
+                area = self.area.get(node_id)
+                est = self.estimator.estimate(info, h, self.station, area)
                 dist = self.estimator.distance_from_receiver_m(h)
-                gps_dist = bearing = None
-                if est and est.method == "gps" and self.station:
-                    gps_dist = haversine_m(self.station["lat"], self.station["lon"], est.lat, est.lon)
+                target_dist = bearing = None
+                if est and est.method in ("gps", "area") and self.station:
+                    target_dist = haversine_m(self.station["lat"], self.station["lon"], est.lat, est.lon)
                     bearing = bearing_deg(self.station["lat"], self.station["lon"], est.lat, est.lon)
+                gps_dist = target_dist if est and est.method == "gps" else None
                 nodes.append({
                     "id": node_id,
                     "name": self._node_name(node_id),
@@ -232,7 +273,11 @@ class StationState:
                     "distance_m": round(dist, 1) if dist is not None else None,
                     "gps": {"fix": last.has_gps, "sat": last.sat, "lat": last.lat, "lon": last.lon},
                     "gps_distance_m": round(gps_dist, 1) if gps_dist is not None else None,
+                    "target_distance_m": round(target_dist, 1) if target_dist is not None else None,
                     "bearing_deg": round(bearing) if bearing is not None else None,
+                    # obszar z pomiarów w wielu miejscach (tylko gdy to on jest teraz najlepszym źródłem)
+                    "area": area if est and est.method == "area" else None,
+                    "area_progress": self.area_progress.get(node_id),
                     "rssi_trend_db": self.estimator.rssi_trend_db(h),
                     "estimate": est.to_dict() if est else None,
                     "rssi_history": [r.rssi for r in h[-30:]],

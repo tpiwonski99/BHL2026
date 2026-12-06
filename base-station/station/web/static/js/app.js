@@ -86,6 +86,9 @@ function renderNodes(nodes, now) {
       <div class="node-gps">${n.gps && n.gps.fix
         ? `GPS: <b>${n.gps.lat.toFixed(6)}, ${n.gps.lon.toFixed(6)}</b> · ${n.gps.sat} sat` +
           (n.gps_distance_m != null ? ` · ${fmtDist(n.gps_distance_m).replace("~", "")} od Ciebie` : "")
+        : n.area
+        ? `GPS: brak pozycji – <b>obszar ±${Math.round(n.area.radius_m)} m</b> z pomiarów w ${n.area.spots} miejscach` +
+          (n.target_distance_m != null ? ` · ~${fmtDist(n.target_distance_m).replace("~", "")} od Ciebie` : "")
         : `GPS: brak pozycji${n.gps ? ` (${n.gps.sat} sat)` : ""} – odległość szacowana z RSSI`}</div>
       ${sparkline(n.rssi_history)}
     </li>`).join("");
@@ -258,15 +261,18 @@ function renderNear(s) {
   const me = s.station.position;
   const fresh = me && s.station.position_age_s != null && s.station.position_age_s < 30;
   const gps = n.gps_distance_m != null;
-  const dist = gps ? n.gps_distance_m : n.distance_m;
+  const area = !gps && n.area && n.target_distance_m != null;
+  const dist = gps || area ? n.target_distance_m : n.distance_m;
 
   $("near-name").innerHTML = `${n.name} ${typeBadge(n.emergency, n.lost ? "Utracony sygnał" : n.emergency_label)}`;
   $("near-dist").textContent = dist == null ? "—" : gps ? fmtDist(dist).replace("~", "") : fmtDist(dist);
 
   let how, arrow = false, rot = 0;
-  if (gps) {
+  if (gps || area) {
     const d = dirOf(n.bearing_deg);
-    how = `kierunek: <b>${DIR_NAMES[d]}</b> (${n.bearing_deg}°) · z GPS nadajnika`;
+    how = `kierunek: <b>${DIR_NAMES[d]}</b> (${n.bearing_deg}°) · ` + (gps ? "z GPS nadajnika"
+      : `środek obszaru ±${Math.round(n.area.radius_m)} m (pomiary z ${n.area.spots} miejsc)` +
+        (n.area.straight ? " · <b>skręć w bok</b>, żeby wykluczyć lustrzany obszar" : ""));
     arrow = true;
     rot = heading == null ? n.bearing_deg : n.bearing_deg - heading;
   } else {
@@ -275,7 +281,12 @@ function renderNear(s) {
       : t >= 2 ? `<b class="warm">sygnał rośnie – cieplej</b> (+${t} dB)`
       : t <= -2 ? `<b class="cold">sygnał słabnie – zimniej</b> (${t} dB)`
       : "sygnał bez zmian";
-    how = `odległość szacowana z siły sygnału (±50%) · ${trend}`;
+    const p = n.area_progress;
+    const walk = p && (p.spots < p.need_spots || p.span_m < p.need_span_m)
+      ? ` · <b>przejdź kilkadziesiąt metrów</b> (najlepiej ze skrętem), żeby wyznaczyć obszar` +
+        ` (${p.spots}/${p.need_spots} miejsc, ${p.span_m}/${p.need_span_m} m)`
+      : "";
+    how = `odległość szacowana z siły sygnału (±50%) · ${trend}${walk}`;
   }
   $("near-how").innerHTML = how;
   const arr = $("near-arrow");
