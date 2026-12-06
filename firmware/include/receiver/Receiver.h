@@ -37,6 +37,7 @@ private:
     void handlePacket();
     void recordRssi(float rssi);
     void printPacket(const Message& msg, float rssi, float snr);
+    void sendAck(const Message& msg);
 };
 
 } // namespace firmware

@@ -1,8 +1,8 @@
 {
   "_info": "Rejestr nadajników: id = deviceId z firmware'u. lat/lon = przyjęta pozycja startowa (np. miejsce, w którym nadajnik jest zarejestrowany).",
   "emergency_types": {
-    "1": "Zagrożenie ogólne",
-    "2": "Pomoc medyczna"
+    "1": "SOS",
+    "2": "SOS"
   },
   "nodes": [
     { "id": 1, "name": "Nadajnik 1", "lat": 52.2297, "lon": 21.0122 },

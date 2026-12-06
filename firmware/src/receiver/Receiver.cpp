@@ -18,7 +18,7 @@ Receiver::Receiver(const ReceiverConfig& config)
 int16_t Receiver::begin() {
     const RadioConfig& rc = _config.radioConf;
 
-    // Przełącznik anteny: HIGH = odbiór. Odbiornik nie nadaje, więc zostaje HIGH na stałe.
+    // Przełącznik anteny: HIGH = odbiór, LOW tylko na chwilę wysyłania potwierdzenia.
     pinMode(rc.pinRfSw, OUTPUT);
     digitalWrite(rc.pinRfSw, HIGH);
 
@@ -68,6 +68,9 @@ void Receiver::handlePacket() {
         Serial.printf("[RX %u] Blad odczytu: %d\n", _config.deviceId, state);
         return;
     }
+    if (len == sizeof(AckMessage)) {
+        return;                      // potwierdzenie z innego odbiornika - nie dla nas
+    }
     if (len != sizeof(Message)) {
         Serial.printf("[RX %u] Zla dlugosc pakietu: %u B (oczekiwano %u B)\n",
                       _config.deviceId, (unsigned)len, (unsigned)sizeof(Message));
@@ -87,6 +90,32 @@ void Receiver::handlePacket() {
 
     recordRssi(rssi);
     printPacket(msg, rssi, snr);
+    sendAck(msg);
+}
+
+// Odpowiedź do nadajnika: "dostaliśmy Twoje SOS" -> w nadajniku zapala się dioda "służby jadą".
+// Wysyłamy po każdej wiadomości (krótki pakiet), więc nadajnik dostanie ją nawet, gdy któraś zginie.
+void Receiver::sendAck(const Message& msg) {
+    const RadioConfig& rc = _config.radioConf;
+    AckMessage ack{};
+    ack.networkId  = rc.networkId;
+    ack.kind       = ACK_KIND;
+    ack.deviceId   = msg.deviceId;
+    ack.seq        = msg.seq;
+    ack.receiverId = _config.deviceId;
+
+    delay(50);                                   // nadajnik potrzebuje chwili, żeby przełączyć się na słuchanie
+    digitalWrite(rc.pinRfSw, LOW);               // antena: nadawanie
+    int16_t state = _radio.transmit(reinterpret_cast<uint8_t*>(&ack), sizeof(ack));
+    digitalWrite(rc.pinRfSw, HIGH);              // antena: odbiór
+    s_packetReceived = false;                    // przerwanie "wysłano" to nie odebrany pakiet
+    _radio.startReceive();
+
+    if (state != RADIOLIB_ERR_NONE) {
+        Serial.printf("[RX %u] Potwierdzenie do TX=%u nie wyslane, kod: %d\n", _config.deviceId, msg.deviceId, state);
+    } else {
+        Serial.printf("[RX %u] Potwierdzenie wyslane do TX=%u (seq %u)\n", _config.deviceId, msg.deviceId, msg.seq);
+    }
 }
 
 void Receiver::recordRssi(float rssi) {

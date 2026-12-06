@@ -30,7 +30,7 @@ FONT_FILES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",   # Raspberry Pi OS: sudo apt install fonts-dejavu-core
     "C:/Windows/Fonts/arialbd.ttf",
 ]
-SHORT_TYPES = {1: "OGÓLNE", 2: "MEDYCZ"}   # krótkie nazwy EmergencyType na mały ekran
+SHORT_TYPES = {1: "SOS", 2: "SOS"}   # krótkie nazwy EmergencyType na mały ekran
 DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 _fonts: dict[int, ImageFont.ImageFont] = {}
