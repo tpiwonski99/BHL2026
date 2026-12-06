@@ -73,7 +73,7 @@ def pick_target(nodes: list[dict]) -> dict | None:
     if not nodes:
         return None
     def dist(n: dict) -> float:
-        d = n.get("gps_distance_m") if n.get("gps_distance_m") is not None else n.get("distance_m")
+        d = n.get("target_distance_m") if n.get("target_distance_m") is not None else n.get("distance_m")
         return d if d is not None else 1e12
     active = [n for n in nodes if not n.get("lost")]
     return min(active, key=dist) if active else nodes[0]
@@ -143,7 +143,9 @@ def render(snap: dict, hotspot_hint: str = "", size: tuple[int, int] = (128, 64)
         return img
 
     gps = n.get("gps_distance_m") is not None
-    bearing = n.get("bearing_deg") if gps else None
+    area = n.get("area") if not gps else None
+    target = n.get("target_distance_m") is not None    # znamy kierunek: z GPS nadajnika albo z obszaru
+    bearing = n.get("bearing_deg") if target else None
     if bearing is not None:
         bearing = round(bearing / 5) * 5 % 360   # co 5° - mniej odświeżeń, wystarczająco dokładnie
     r = H // 2 - 2
@@ -153,11 +155,11 @@ def render(snap: dict, hotspot_hint: str = "", size: tuple[int, int] = (128, 64)
     cw = W - x - 1
     label = "UTRAC." if n.get("lost") else SHORT_TYPES.get(n.get("emergency"), n.get("emergency_label", "SOS"))
     text((x, 0), f"#{n['id']} {label}", 9, cw)
-    dist = n.get("gps_distance_m") if gps else n.get("distance_m")
+    dist = n.get("target_distance_m") if target else n.get("distance_m")
     text((x, 24 * k), fmt_dist(dist, approx=not gps), 22, cw, "lm")
     if bearing is not None:
         text((x, 43 * k), f"{DIRS[round(bearing / 45) % 8]} {bearing:.0f}°", 12, cw, "lm")
-        why = "z GPS"
+        why = "z GPS" if gps else "z obszaru"
     else:
         t = n.get("rssi_trend_db")
         trend = "..." if t is None else "cieplej ↑" if t >= 2 else "zimniej ↓" if t <= -2 else "bez zmian"

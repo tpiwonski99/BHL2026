@@ -6,11 +6,13 @@ const StationMap = (() => {
   let map;
   const markers = new Map();          // node id -> L.marker
   const circles = new Map();          // node id -> L.circle (obszar niepewności)
-  const lines = new Map();            // node id -> linia stacja -> nadajnik (gdy pozycja z GPS)
+  const lines = new Map();            // node id -> linia stacja -> nadajnik (gdy znamy kierunek)
+  const heats = new Map();            // node id -> {t, layer}: mapa prawdopodobieństwa obszaru
   const registryMarkers = new Map();
 
   let stationMarker = null, accuracyCircle = null, rangeCircle = null, streetLayer = null, trackLine = null;
   let streetBoundsKey = "";
+  let heatRenderer = null;
 
   function init() {
     map = L.map("map", {
@@ -142,11 +144,33 @@ const StationMap = (() => {
   // gdy znamy tylko odległość od stacji (kierunek nieznany).
   function northOf(lat, lon, r) { return [lat + r / 111320, lon]; }
 
+  // Mapa prawdopodobieństwa: kratki siatki, im bardziej prawdopodobne, tym mocniejszy kolor.
+  // Przerysowujemy tylko, gdy obszar został przeliczony (area.t się zmienił).
+  function setHeat(id, area) {
+    const cur = heats.get(id);
+    if (!area) { if (cur) { cur.layer.remove(); heats.delete(id); } return; }
+    if (cur && cur.t === area.t) return;
+    if (cur) cur.layer.remove();
+    if (!heatRenderer) heatRenderer = L.canvas({ padding: 0.2 });
+    const dLat = area.cell_m / 2 / 111320;
+    const layer = L.layerGroup();
+    for (const [lat, lon, p] of area.heat) {
+      const dLon = dLat / Math.cos((lat * Math.PI) / 180);
+      L.rectangle([[lat - dLat, lon - dLon], [lat + dLat, lon + dLon]], {
+        renderer: heatRenderer, stroke: false, fillColor: "#ff8a3d", fillOpacity: 0.08 + 0.5 * p, interactive: false,
+      }).addTo(layer);
+    }
+    layer.addTo(map);
+    heats.set(id, { t: area.t, layer });
+  }
+
   function updateNodes(nodes) {
     for (const n of nodes) {
+      setHeat(n.id, n.area);
       if (!n.estimate) continue;   // nieznany nadajnik i brak pozycji stacji
       const e = n.estimate;
       const ring = e.method === "ring";
+      const area = e.method === "area" && n.area;
       const center = [e.lat, e.lon];
       const pos = ring ? northOf(e.lat, e.lon, e.radius_m) : center;
       const kind = n.lost ? "lost" : "sos";
@@ -156,6 +180,11 @@ const StationMap = (() => {
         ? `<b style="color:#7ee0a5">Pozycja z GPS nadajnika</b> (${n.gps ? n.gps.sat : "?"} sat, sprzed ${Math.round(e.age_s || 0)} s)` +
           (n.gps_distance_m != null ? `<br>${n.gps_distance_m} m od stacji wg GPS` : "") +
           (n.distance_m != null ? ` · ~${n.distance_m} m wg RSSI` : "")
+        : area
+        ? `<b style="color:#ff8a3d">Obszar z pomiarów w ${area.spots} miejscach</b> (trasa ${area.span_m} m)<br>` +
+          `środek obszaru ±${Math.round(e.radius_m)} m` +
+          (n.target_distance_m != null ? ` · ~${Math.round(n.target_distance_m)} m od Ciebie` : "") +
+          (area.straight ? `<br>Trasa prawie prosta – skręć, żeby wykluczyć lustrzany obszar` : "")
         : ring
         ? `ok. ${e.radius_m} m od stacji – gdzieś na czerwonym okręgu (kierunek jeszcze nieznany)`
         : e.method === "registry" ? "pozycja startowa z rejestru" : e.method;
@@ -167,6 +196,8 @@ const StationMap = (() => {
         ? { color, weight: 2, fillOpacity: 0.03, dashArray: "6 5", interactive: false }
         : gps
         ? { color: "#7ee0a5", weight: 2, fillOpacity: 0.2, dashArray: null, interactive: false }
+        : area
+        ? { color: "#ff8a3d", weight: 2, fillOpacity: 0, dashArray: "6 5", interactive: false }
         : { color, weight: 1, fillOpacity: 0.08, dashArray: "4 4", interactive: false };
 
       if (!markers.has(n.id)) {
@@ -179,14 +210,15 @@ const StationMap = (() => {
         circles.get(n.id).setLatLng(center).setRadius(e.radius_m).setStyle(style);
       }
 
-      // Z GPS znamy kierunek: kreska od stacji do nadajnika
-      const showLine = gps && stationMarker;
+      // Z GPS albo z obszaru znamy kierunek: kreska od stacji do nadajnika
+      const showLine = (gps || area) && stationMarker;
       if (showLine) {
         const pts = [stationMarker.getLatLng(), center];
+        const lineStyle = { color: gps ? "#7ee0a5" : "#ff8a3d", weight: 2, opacity: 0.8, dashArray: "2 6", interactive: false };
         if (!lines.has(n.id)) {
-          lines.set(n.id, L.polyline(pts, { color: "#7ee0a5", weight: 2, opacity: 0.8, dashArray: "2 6", interactive: false }).addTo(map));
+          lines.set(n.id, L.polyline(pts, lineStyle).addTo(map));
         } else {
-          lines.get(n.id).setLatLngs(pts);
+          lines.get(n.id).setLatLngs(pts).setStyle(lineStyle);
         }
       } else if (lines.has(n.id)) {
         lines.get(n.id).remove();
