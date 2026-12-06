@@ -1,8 +1,13 @@
 #include <stdexcept>
+#include <string.h>
 
 #include "transmitter/transmitter.h"
 
 namespace firmware {
+
+    // Ile po wysłaniu SOS czekamy na potwierdzenie. Odbiornik odpowiada ~50 ms po odbiorze,
+    // samo potwierdzenie leci ok. 150 ms (SF9) - 600 ms to spory zapas.
+    static const uint32_t ACK_WINDOW_MS = 600;
 
     Transmitter::Transmitter(const TransmitterConfig& config) : _config(config), 
         _radio(new Module(config.radioConf.pinNss, config.radioConf.pinDio1, config.radioConf.pinReset, config.radioConf.pinBusy)),
@@ -28,14 +33,54 @@ namespace firmware {
          }
          Serial.println("Radio OK");
 
-         pinMode(_config.pinSosButton, INPUT_PULLUP);
-
          _gps.begin();
     }
 
     void Transmitter::update()
     {
         _gps.update();
+        if (_listening) {
+            checkAck();
+        }
+    }
+
+    void Transmitter::listenForAck()
+    {
+        digitalWrite(_config.radioConf.pinRfSw, HIGH);                    // antena: słuchanie
+        if (_radio.startReceive() == RADIOLIB_ERR_NONE) {
+            _listening = true;
+            _listenUntilMs = millis() + ACK_WINDOW_MS;
+        }
+    }
+
+    void Transmitter::checkAck()
+    {
+        // DIO1 = 1 -> radio odebrało pakiet
+        if (digitalRead(_config.radioConf.pinDio1) == HIGH) {
+            uint8_t buf[RADIOLIB_SX126X_MAX_PACKET_LENGTH];
+            size_t len = _radio.getPacketLength();
+            int16_t state = _radio.readData(buf, len);
+
+            AckMessage ack{};
+            if (state == RADIOLIB_ERR_NONE && len == sizeof(AckMessage)) {
+                memcpy(&ack, buf, sizeof(ack));
+                if (ack.networkId == _config.radioConf.networkId && ack.kind == ACK_KIND &&
+                    ack.deviceId == _config.deviceId) {
+                    if (!_helpComing) {
+                        Serial.printf("POTWIERDZENIE od odbiornika %u (seq %u) - sluzby jada!\n", ack.receiverId, ack.seq);
+                    }
+                    _helpComing = true;
+                    _listening = false;
+                    _radio.standby();
+                    return;
+                }
+            }
+            _radio.startReceive();          // to nie nasze potwierdzenie - słuchamy dalej
+        }
+        if (static_cast<int32_t>(millis() - _listenUntilMs) >= 0) {
+            _listening = false;
+            _radio.standby();
+        }
     }
 
     bool Transmitter::sendSos(EmergencyType signalType)
@@ -64,6 +109,9 @@ namespace firmware {
         }
 
         _seq++;
+        if (!_helpComing) {
+            listenForAck();          // po pierwszym potwierdzeniu już wiemy, że jadą - nie trzeba słuchać
+        }
 
         if (fix.valid) {
             Serial.printf("SOS #%u wyslany | GPS %.6f, %.6f (sat %u)\n", _seq, fix.lat, fix.lon, fix.satellites);

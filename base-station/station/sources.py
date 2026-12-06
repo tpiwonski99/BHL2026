@@ -39,6 +39,10 @@ class SerialSource(threading.Thread):
                         r = Reception.from_line(line, clock.now())
                         if r:
                             self.state.add_reception(r)
+                        elif line.strip():
+                            # pozostałe linie odbiornika (logi, potwierdzenia) -> dziennik usługi,
+                            # podgląd na żywo: journalctl -u sosbaza -f
+                            print(f"Odbiornik: {line.strip()}", flush=True)
             except Exception:  # brak portu, odłączony kabel itp.
                 self.state.set_source(f"USB {self.port}", False)
                 time.sleep(self.RETRY_S)

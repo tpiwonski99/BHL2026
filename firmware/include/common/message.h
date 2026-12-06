@@ -21,4 +21,18 @@ namespace firmware {
 
     // Rozmiar musi się zgadzać w nadajniku i odbiorniku (16 bajtów, bez dziur między polami).
     static_assert(sizeof(Message) == 16, "Message musi miec 16 bajtow");
+
+    // Potwierdzenie od odbiornika ratowników: "dostaliśmy Twoje SOS".
+    // Nadajnik zapala wtedy diodę "służby jadą".
+    constexpr uint8_t ACK_KIND = 0xA5;
+
+    struct AckMessage {
+        uint8_t  networkId;      // nasz ID sieci (0x42)
+        uint8_t  kind;           // ACK_KIND - odróżnia potwierdzenie od innych pakietów
+        uint16_t deviceId;       // któremu nadajnikowi potwierdzamy
+        uint16_t seq;            // numer potwierdzanej wiadomości
+        uint16_t receiverId;     // który odbiornik potwierdza
+    };
+
+    static_assert(sizeof(AckMessage) == 8, "AckMessage musi miec 8 bajtow");
 }

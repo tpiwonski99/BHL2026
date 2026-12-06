@@ -47,7 +47,13 @@ namespace firmware {
 
         uint16_t deviceId = 1;            // numer nadajnika - odbiornik wie, kto wysłał
 
-        uint8_t pinSosButton = 21;        // D6
+        // Diody - dwa sposoby podłączenia:
+        //   do 3V3: 3V3 -> rezystor -> LED(+, dłuższa) -> LED(-, krótsza) -> pin   => świeci przy LOW  (ActiveLow = true)
+        //   do GND: pin -> rezystor -> LED(+, dłuższa) -> LED(-, krótsza) -> GND   => świeci przy HIGH (ActiveLow = false)
+        uint8_t pinLedStatus = 2;          // D0 - "układ działa": świeci cały czas (szybkie miganie = błąd radia)
+        bool    ledStatusActiveLow = true; // dioda statusu podłączona do 3V3
+        uint8_t pinLedHelp   = 21;         // D6 - "służby jadą": świeci od pierwszego potwierdzenia z odbiornika
+        bool    ledHelpActiveLow = false;  // dioda "służby jadą" podłączona do GND
 
         // --- Moduł GPS (NEO-6M): podłączony tylko przewód TX modułu -> D7 ---
         uint8_t  pinGpsRx = 20;           // D7 - ESP odbiera tu dane z GPS (TX modułu)
