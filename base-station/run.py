@@ -1,6 +1,7 @@
 """Uruchomienie stacji bazowej.
 
     python run.py --simulate                 # bez sprzętu, dane z symulatora
+    python run.py --demo                     # pokaz: ratownik na hulajnodze jedzie do nadajnika na osiedlu Solec
     python run.py --port /dev/ttyACM0        # RPi: odbiornik LoRa przez USB
     python run.py --port COM4                # Windows
     python run.py --port COM5 --https        # + HTTPS na porcie 8443 dla telefonu (GPS ratownika)
@@ -16,6 +17,7 @@ import threading
 
 from station.config import Settings
 from station.https import HOTSPOT_IP, ensure_cert, local_ips
+from station.demo import DemoSource
 from station.sources import SerialSource, SimulatedSource
 from station.state import StationState
 from station.web import create_app
@@ -26,6 +28,8 @@ def main() -> None:
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--port", help="port szeregowy odbiornika, np. /dev/ttyACM0 albo COM4")
     src.add_argument("--simulate", action="store_true", help="dane z symulatora zamiast odbiornika")
+    src.add_argument("--demo", action="store_true", help="pokaz: dojazd do nadajnika na osiedlu Solec (bez sprzętu)")
+    p.add_argument("--gps-after", type=float, default=60.0, help="--demo: po ilu sekundach GPS nadajnika złapie pozycję")
     p.add_argument("--baud", type=int, default=115200)
     p.add_argument("--http-port", type=int, default=8000)
     p.add_argument("--https", action="store_true", help="dodatkowo HTTPS (dla GPS w telefonie)")
@@ -39,11 +43,13 @@ def main() -> None:
     p.add_argument("--display-addr", type=lambda v: int(v, 0), default=0x3C, help="adres I2C OLED (domyślnie 0x3C)")
     args = p.parse_args()
 
-    settings = Settings(serial_port=args.port, baud=args.baud, simulate=args.simulate, port=args.http_port)
+    settings = Settings(serial_port=args.port, baud=args.baud, simulate=args.simulate or args.demo, port=args.http_port)
     settings.load_nodes()
     state = StationState(settings)
 
-    if args.simulate:
+    if args.demo:
+        DemoSource(state, args.gps_after).start()
+    elif args.simulate:
         SimulatedSource(state, sorted(settings.nodes)).start()
     else:
         SerialSource(state, args.port, args.baud).start()

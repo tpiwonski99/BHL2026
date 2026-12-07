@@ -51,6 +51,7 @@ class StationState:
         # Ślad pozycji przyda się do lokalizacji z kilku punktów.
         self.station: dict | None = None
         self.station_track: deque[dict] = deque(maxlen=500)
+        self.locked_client: str | None = None   # symulacja (--demo): pozycję ratownika podaje tylko ona
         self.lora_range_m = settings.lora_range_m
         # Ile telefonów ma teraz otwartą stronę (strumień na żywo) - ekranik chowa wtedy adres Wi-Fi.
         self.phone_clients = 0
@@ -143,6 +144,8 @@ class StationState:
         log = None
         with self._lock:
             cur = self.station
+            if self.locked_client and client != self.locked_client:
+                return {**(cur or pos), "accepted": False}
             switched = bool(cur and client and cur.get("client") != client)
             if switched and source == "gps" and cur.get("source") == "gps" and now - cur.get("t", 0) < STATION_STALE_S:
                 cur_acc = cur.get("accuracy_m") or 1e9
