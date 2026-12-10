@@ -4,7 +4,6 @@
 
 namespace firmware {
 
-    // Kiedy wysyłać SOS: od włączenia zasilania co 2 s przez 2 min, potem co 30 s (oszczędza baterię).
     class SosSchedule {
     public:
         void begin(uint32_t now) { _startMs = now; _sentOnce = false; }
@@ -17,9 +16,6 @@ namespace firmware {
         bool _sentOnce = false;
     };
 
-    // Dwie diody nadajnika:
-    //  - status: świeci cały czas = układ działa; szybkie miganie = radio nie wysyła; zgaszona = radio nie wystartowało
-    //  - pomoc:  zapala się po pierwszym potwierdzeniu od odbiornika ratowników ("służby jadą") i już świeci
     class StatusLeds {
     public:
         StatusLeds(uint8_t pinStatus, bool statusActiveLow, uint8_t pinHelp, bool helpActiveLow)

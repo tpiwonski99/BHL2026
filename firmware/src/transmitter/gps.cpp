@@ -6,7 +6,6 @@
 namespace firmware {
 
     namespace {
-        // "5213.40580" (ddmm.mmmm) -> 52.2234300 stopni
         double nmeaToDegrees(const char* value, const char* hemisphere)
         {
             double v = atof(value);
@@ -18,7 +17,6 @@ namespace firmware {
             return result;
         }
 
-        // Suma kontrolna NMEA: XOR znaków między '$' a '*' musi się zgadzać z liczbą po '*'
         bool checksumOk(const char* line)
         {
             const char* star = strchr(line, '*');
@@ -40,15 +38,14 @@ namespace firmware {
 
     void Gps::begin()
     {
-        _port.setRxBufferSize(1024);                         // zapas na czas nadawania LoRa
-        _port.begin(_baud, SERIAL_8N1, _rxPin, -1);          // -1: nie wysyłamy nic do GPS
+        _port.setRxBufferSize(1024);
+        _port.begin(_baud, SERIAL_8N1, _rxPin, -1);
     }
 
     void Gps::update()
     {
         while (_port.available()) {
             char c = static_cast<char>(_port.read());
-            _chars++;
             if (c == '\r') {
                 continue;
             }
@@ -59,7 +56,7 @@ namespace firmware {
             } else if (_len < sizeof(_line) - 1) {
                 _line[_len++] = c;
             } else {
-                _len = 0;                                    // za długa linia = śmieci, zaczynamy od nowa
+                _len = 0;
             }
         }
     }
@@ -73,22 +70,7 @@ namespace firmware {
         return f;
     }
 
-    uint8_t Gps::satellitesInView() const
-    {
-        uint16_t sum = 0;
-        for (uint8_t n : _inView) sum += n;
-        return sum > 255 ? 255 : static_cast<uint8_t>(sum);
-    }
-
-    uint8_t Gps::takeBestSnr()
-    {
-        uint8_t v = _bestSnr;
-        _bestSnr = 0;
-        return v;
-    }
-
     namespace {
-        // Dzieli linię po przecinkach (puste pola też się liczą). Zwraca liczbę pól.
         size_t splitFields(char* line, char* fields[], size_t maxFields)
         {
             size_t count = 0;
@@ -101,18 +83,6 @@ namespace firmware {
             }
             return count;
         }
-
-        size_t talkerIndex(const char* line)
-        {
-            switch (line[2]) {          // $GPxxx, $GLxxx, $GAxxx, $GBxxx, $GNxxx
-                case 'P': return 0;
-                case 'L': return 1;
-                case 'A': return 2;
-                case 'B': return 3;
-                case 'N': return 4;
-                default:  return 5;
-            }
-        }
     }
 
     void Gps::handleLine()
@@ -120,14 +90,8 @@ namespace firmware {
         if (_len < 7 || _line[0] != '$') {
             return;
         }
-        if (strncmp(_line + 3, "GGA", 3) == 0) {
-            strncpy(_lastGga, _line, sizeof(_lastGga) - 1);   // kopia do podglądu (przed dzieleniem)
-            if (checksumOk(_line)) {
-                _ggaCount++;
-                handleGga();
-            }
-        } else if (strncmp(_line + 3, "GSV", 3) == 0 && checksumOk(_line)) {
-            handleGsv();
+        if (strncmp(_line + 3, "GGA", 3) == 0 && checksumOk(_line)) {
+            handleGga();
         }
     }
 
@@ -138,7 +102,6 @@ namespace firmware {
             return;
         }
 
-        // GGA: 2 = szer., 3 = N/S, 4 = dł., 5 = E/W, 6 = jakość (0 = brak pozycji), 7 = satelity
         _fix.satellites = static_cast<uint8_t>(atoi(fields[7]));
         bool hasFix = atoi(fields[6]) > 0 && fields[2][0] != '\0' && fields[4][0] != '\0';
         if (!hasFix) {
@@ -149,24 +112,5 @@ namespace firmware {
         _fix.lon = nmeaToDegrees(fields[4], fields[5]);
         _fix.valid = true;
         _fix.updatedMs = millis();
-    }
-
-    void Gps::handleGsv()
-    {
-        // GSV: 1 = ile zdań, 2 = numer zdania, 3 = satelity w zasięgu, potem po 4 pola na satelitę:
-        //      numer, wysokość, azymut, SNR (puste = satelita widoczny w almanachu, ale nie słychać go)
-        size_t talker = talkerIndex(_line);
-        char* fields[24] = {};
-        size_t count = splitFields(_line, fields, 24);
-        if (count < 4) {
-            return;
-        }
-        _inView[talker] = static_cast<uint8_t>(atoi(fields[3]));
-        for (size_t i = 7; i < count; i += 4) {
-            if (fields[i][0] != '\0') {
-                int snr = atoi(fields[i]);
-                if (snr > _bestSnr) _bestSnr = static_cast<uint8_t>(snr);
-            }
-        }
     }
 }

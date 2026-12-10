@@ -1,9 +1,3 @@
-"""Zapis każdej odebranej wiadomości do pliku CSV (jeden plik na dzień) w data/receptions/.
-
-Razem z RSSI zapisujemy pozycję stacji w chwili pomiaru - z takich par
-(gdzie stałem, jak mocny był sygnał) policzymy później pozycję nadajnika.
-Plik otwiera się w Excelu / LibreOffice albo w pandas.
-"""
 from __future__ import annotations
 
 import csv
@@ -36,7 +30,7 @@ class ReceptionRecorder:
             item["gap"],
             st.get("lat", ""), st.get("lon", ""),
             "" if st.get("accuracy_m") is None else round(st["accuracy_m"], 1),
-            "" if not st.get("t") else round(item["t"] - st["t"], 1),   # wiek pozycji ratownika w chwili odbioru
+            "" if not st.get("t") else round(item["t"] - st["t"], 1),
             st.get("device", ""),
             item.get("fix", 0), item.get("sat", 0),
             "" if item.get("lat") is None else item["lat"],
@@ -47,7 +41,7 @@ class ReceptionRecorder:
             try:
                 self.dir.mkdir(parents=True, exist_ok=True)
                 base, n = path, 1
-                while path.exists() and not self._header_ok(path):   # stary plik ma inne kolumny
+                while path.exists() and not self._header_ok(path):
                     n += 1
                     path = base.with_name(f"{base.stem}-v{n}.csv")
                 new = not path.exists()
@@ -58,7 +52,7 @@ class ReceptionRecorder:
                     w.writerow(row)
                 self.current_file = path
             except OSError:
-                pass   # brak miejsca / uprawnień nie może zatrzymać odbioru
+                pass
 
     @staticmethod
     def _header_ok(path: Path) -> bool:

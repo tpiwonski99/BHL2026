@@ -12,20 +12,17 @@ class Receiver {
 public:
     Receiver(const ReceiverConfig& config);
 
-    // Zwraca RADIOLIB_ERR_NONE (0) gdy radio wystartowało, inaczej kod błędu RadioLib.
     int16_t begin();
 
-    // Wołać w loop() - nie blokuje.
     void update();
 
     float getAverageRssi() const;
     float estimateDistanceMeters() const;
 
 private:
-    ReceiverConfig _config;     // kopia, nie referencja - oryginał może zniknąć
+    ReceiverConfig _config;
     SX1262 _radio;
 
-    // Ustawiane w przerwaniu, gdy radio odbierze pakiet.
     static volatile bool s_packetReceived;
     static void IRAM_ATTR onPacketReceived();
 
@@ -40,4 +37,4 @@ private:
     void sendAck(const Message& msg);
 };
 
-} // namespace firmware
+}

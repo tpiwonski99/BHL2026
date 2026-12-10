@@ -1,4 +1,3 @@
-"""Stan stacji: status odbiornika, nadajniki, dziennik zdarzeń. Bezpieczny wątkowo."""
 from __future__ import annotations
 
 import json
@@ -15,14 +14,14 @@ from .recorder import ReceptionRecorder
 
 HISTORY_PER_NODE = 50
 EVENT_LOG_SIZE = 100
-FEED_SIZE = 100            # ostatnie wiadomości w panelu "na żywo"
-SAMPLES_PER_NODE = 2000    # pomiary (RSSI + pozycja stacji) do przyszłej lokalizacji
-SEQ_JUMP_IS_RESTART = 1000 # większy przeskok seq = raczej restart nadajnika niż zgubione pakiety
-STATION_STALE_S = 15.0     # pozycja ratownika starsza niż tyle sekund może zostać zastąpiona gorszą
-BETTER_FACTOR = 0.8        # inne urządzenie przejmuje pozycję, gdy jest o 20% dokładniejsze
-TRACK_IN_SNAPSHOT = 300    # ile punktów śladu ratownika wysyłamy do mapy
-PHONE_GRACE_S = 30.0       # telefon uznajemy za połączony jeszcze tyle sekund po ostatnim kontakcie
-AREA_EVERY_S = 3.0         # co ile sekund przeliczamy obszar nadajników (w tle, gdy przyszły nowe pomiary)
+FEED_SIZE = 100
+SAMPLES_PER_NODE = 2000
+SEQ_JUMP_IS_RESTART = 1000
+STATION_STALE_S = 15.0
+BETTER_FACTOR = 0.8
+TRACK_IN_SNAPSHOT = 300
+PHONE_GRACE_S = 30.0
+AREA_EVERY_S = 3.0
 
 
 class StationState:
@@ -40,32 +39,24 @@ class StationState:
         self.first_seen: dict[int, float] = {}
         self.events: deque[dict] = deque(maxlen=EVENT_LOG_SIZE)
 
-        # Statystyki odbioru per nadajnik: ile doszło, ile zginęło (luki w seq), restarty, aktualny typ.
         self.stats: dict[int, dict] = {}
-        # Strumień ostatnich wiadomości (z typem, odległością i pozycją stacji) + zapis do CSV.
         self.feed: deque[dict] = deque(maxlen=FEED_SIZE)
         self.samples: dict[int, deque[dict]] = {}
         self.recorder = ReceptionRecorder(settings.data_dir)
 
-        # Pozycja stacji = pozycja ratownika z odbiornikiem (GPS telefonu albo laptopa) i zasięg LoRa.
-        # Ślad pozycji przyda się do lokalizacji z kilku punktów.
         self.station: dict | None = None
         self.station_track: deque[dict] = deque(maxlen=500)
-        self.locked_client: str | None = None   # symulacja (--demo): pozycję ratownika podaje tylko ona
+        self.locked_client: str | None = None
         self.lora_range_m = settings.lora_range_m
-        # Ile telefonów ma teraz otwartą stronę (strumień na żywo) - ekranik chowa wtedy adres Wi-Fi.
         self.phone_clients = 0
         self.last_phone_t = 0.0
         self._station_file = settings.data_dir / "station.json"
         self._load_station()
 
-        # Obszar nadajnika z pomiarów w wielu miejscach - liczony w osobnym wątku, żeby nie blokować odbioru.
         self.area: dict[int, dict] = {}
         self.area_progress: dict[int, dict] = {}
         self._area_keys: dict[int, tuple] = {}
         threading.Thread(target=self._area_loop, name="area", daemon=True).start()
-
-    # ---------- zapisy (wołane przez źródło danych) ----------
 
     def set_source(self, name: str, connected: bool) -> None:
         with self._lock:
@@ -87,11 +78,11 @@ class StationState:
                 logs.append(("sos", f"SOS od {self._node_name(r.node)}: {self._label(r.type)}"))
             else:
                 if r.seq == st["last_seq"]:
-                    return                                   # ta sama wiadomość drugi raz - pomijamy
+                    return
                 if st["last_seq"] < r.seq <= st["last_seq"] + SEQ_JUMP_IS_RESTART:
-                    gap = r.seq - st["last_seq"] - 1         # luka w numerach = zgubione wiadomości
+                    gap = r.seq - st["last_seq"] - 1
                 else:
-                    restarted = True                         # seq od nowa = nadajnik się zrestartował
+                    restarted = True
                     st["restarts"] += 1
                     logs.append(("warn", f"{self._node_name(r.node)}: nadajnik uruchomiony ponownie (seq {r.seq})"))
                 if r.type != st["type"]:
@@ -135,9 +126,6 @@ class StationState:
 
     def set_station_position(self, lat: float, lon: float, accuracy_m: float | None, source: str,
                              client: str | None = None, device: str | None = None) -> dict:
-        """Nowa pozycja ratownika. Gdy pozycję wysyła kilka urządzeń naraz (np. telefon i laptop),
-        wygrywa dokładniejsze: inne urządzenie przejmuje dopiero, gdy jest wyraźnie dokładniejsze
-        albo gdy obecne przestało wysyłać (> STATION_STALE_S)."""
         now = clock.now()
         pos = {"lat": lat, "lon": lon, "accuracy_m": accuracy_m, "source": source, "t": now,
                "client": client, "device": device or "przeglądarka"}
@@ -167,7 +155,6 @@ class StationState:
         return {**pos, "accepted": True}
 
     def sync_clock(self, client_t: float, device: str | None) -> None:
-        """Czas z telefonu - przydaje się, gdy Raspberry bez internetu ma zły zegar."""
         corr = clock.sync(client_t)
         if corr is not None:
             dev = device or "przeglądarka"
@@ -185,7 +172,7 @@ class StationState:
             d = json.loads(self._station_file.read_text(encoding="utf-8"))
             self.station = d.get("station")
             if self.station:
-                self.station["t"] = 0.0   # zapisana pozycja jest stara - każde urządzenie może ją zastąpić
+                self.station["t"] = 0.0
             self.lora_range_m = float(d.get("lora_range_m", self.lora_range_m))
         except (OSError, ValueError):
             pass
@@ -204,11 +191,10 @@ class StationState:
             time.sleep(AREA_EVERY_S)
             try:
                 self.update_areas()
-            except Exception as e:   # błąd w obliczeniach nie może zatrzymać wątku
+            except Exception as e:
                 print(f"Obszar: błąd obliczeń: {e!r}")
 
     def update_areas(self) -> None:
-        """Przelicza obszar dla nadajników, od których przyszły nowe pomiary."""
         with self._lock:
             todo = []
             for node, smp in self.samples.items():
@@ -230,10 +216,7 @@ class StationState:
                 self._log("ok", f"{self._node_name(node)}: wyznaczono obszar z pomiarów w {area['spots']} miejscach "
                                 f"(±{area['radius_m']:.0f} m)")
 
-    # ---------- odczyt (API / interfejs) ----------
-
     def receiver_status(self, now: float) -> str:
-        """disconnected = brak odbiornika, idle = podłączony, ale cisza, receiving = odbiera."""
         if not self.source_connected:
             return "disconnected"
         if self.last_rx_t is None or now - self.last_rx_t > self.settings.rx_timeout_s:
@@ -256,6 +239,7 @@ class StationState:
                     target_dist = haversine_m(self.station["lat"], self.station["lon"], est.lat, est.lon)
                     bearing = bearing_deg(self.station["lat"], self.station["lon"], est.lat, est.lon)
                 gps_dist = target_dist if est and est.method == "gps" else None
+                st = self.stats[node_id]
                 nodes.append({
                     "id": node_id,
                     "name": self._node_name(node_id),
@@ -265,11 +249,10 @@ class StationState:
                     "last_seq": last.seq,
                     "rssi": last.rssi,
                     "snr": last.snr,
-                    "rx_count": self.stats[node_id]["received"],
-                    "missed": self.stats[node_id]["missed"],
-                    "loss_pct": round(100 * self.stats[node_id]["missed"] /
-                                      max(1, self.stats[node_id]["received"] + self.stats[node_id]["missed"]), 1),
-                    "restarts": self.stats[node_id]["restarts"],
+                    "rx_count": st["received"],
+                    "missed": st["missed"],
+                    "loss_pct": round(100 * st["missed"] / max(1, st["received"] + st["missed"]), 1),
+                    "restarts": st["restarts"],
                     "first_seen": self.first_seen[node_id],
                     "last_seen": last.t,
                     "lost": now - last.t > self.settings.node_lost_s,
@@ -278,7 +261,6 @@ class StationState:
                     "gps_distance_m": round(gps_dist, 1) if gps_dist is not None else None,
                     "target_distance_m": round(target_dist, 1) if target_dist is not None else None,
                     "bearing_deg": round(bearing) if bearing is not None else None,
-                    # obszar z pomiarów w wielu miejscach (tylko gdy to on jest teraz najlepszym źródłem)
                     "area": area if est and est.method == "area" else None,
                     "area_progress": self.area_progress.get(node_id),
                     "rssi_trend_db": self.estimator.rssi_trend_db(h),
@@ -311,8 +293,6 @@ class StationState:
                 "events": list(self.events)[-30:][::-1],
             }
 
-    # ---------- powiadomienia na żywo (SSE) ----------
-
     def subscribe(self) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=200)
         with self._lock:
@@ -320,7 +300,6 @@ class StationState:
         return q
 
     def phone_seen(self, delta: int = 0) -> None:
-        """Telefon otworzył (+1) / zamknął (-1) stronę albo wysłał pozycję (0)."""
         with self._lock:
             self.phone_clients = max(0, self.phone_clients + delta)
             self.last_phone_t = clock.now()
@@ -338,8 +317,6 @@ class StationState:
                 q.put_nowait((kind, data))
             except queue.Full:
                 pass
-
-    # ---------- pomocnicze ----------
 
     def _log(self, level: str, text: str) -> None:
         ev = {"t": clock.now(), "level": level, "text": text}

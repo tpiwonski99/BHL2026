@@ -1,20 +1,6 @@
-"""Mały ekran statusowy na Raspberry Pi: e-papier Waveshare 2,9" (296x128, SPI) albo OLED 128x64 (I2C).
-
-Pokazuje najbliższe zgłoszenie SOS:
-    lewa część  - róża wiatrów N/E/S/W ze strzałką "idź w tę stronę" (północ = góra ekranu),
-    prawa część - odległość, kierunek w stopniach, typ zgłoszenia, źródło pozycji.
-Gdy nadajnik nie ma GPS, kierunek jest nieznany: zamiast strzałki "?", a pod spodem "cieplej / zimniej".
-
-Ekran działa w osobnym wątku i czyta stan aplikacji co sekundę. Gdy ekranu nie ma albo brakuje
-bibliotek, aplikacja działa dalej normalnie (tylko wypisuje ostrzeżenie).
-Rysowanie (`render`) nie zależy od sprzętu, więc da się je podejrzeć jako obrazek PNG.
-
-E-papier odświeża się wolno i nie lubi ciągłych zmian, dlatego: odświeżamy tylko, gdy obraz się zmienił,
-odległość i kąt są zaokrąglane, odświeżanie jest częściowe (bez mrugania), a co jakiś czas pełne
-(czyści "duchy" poprzednich obrazów).
-"""
 from __future__ import annotations
 
+import importlib
 import math
 import threading
 import time
@@ -23,14 +9,14 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 REFRESH_S = 1.0
-HINT_REFRESH_S = 30.0     # co ile sprawdzamy sieć Wi-Fi i adres IP (zmieniają się po przełączeniu sieci)
-FULL_REFRESH_S = 3.5      # ile trwa pełne odświeżenie e-papieru (gdy BUSY nie działa, czekamy tyle)
-PARTIAL_REFRESH_S = 1.0   # ile trwa częściowe odświeżenie
+HINT_REFRESH_S = 30.0
+FULL_REFRESH_S = 3.5
+PARTIAL_REFRESH_S = 1.0
 FONT_FILES = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",   # Raspberry Pi OS: sudo apt install fonts-dejavu-core
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "C:/Windows/Fonts/arialbd.ttf",
 ]
-SHORT_TYPES = {1: "SOS", 2: "SOS"}   # krótkie nazwy EmergencyType na mały ekran
+SHORT_TYPES = {1: "SOS", 2: "SOS"}
 DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 _fonts: dict[int, ImageFont.ImageFont] = {}
@@ -43,9 +29,7 @@ def _font(size: int) -> ImageFont.ImageFont:
     return _fonts[size]
 
 
-
 def _text(d: ImageDraw.ImageDraw, xy, text: str, size: int, max_w: int, anchor: str = "la", ink: int = 255) -> None:
-    """Tekst w największym rozmiarze (od `size` w dół), który mieści się w max_w pikselach."""
     for s in range(size, 7, -1):
         f = _font(s)
         if d.textlength(text, font=f) <= max_w:
@@ -54,7 +38,6 @@ def _text(d: ImageDraw.ImageDraw, xy, text: str, size: int, max_w: int, anchor: 
 
 
 def fmt_dist(m: float | None, approx: bool) -> str:
-    """Odległość zaokrąglona tak, żeby ekran nie zmieniał się przy każdym drobnym wahaniu."""
     if m is None:
         return "—"
     if m >= 1000:
@@ -69,7 +52,6 @@ def fmt_dist(m: float | None, approx: bool) -> str:
 
 
 def pick_target(nodes: list[dict]) -> dict | None:
-    """Najbliższy aktywny nadajnik (gdy żaden nie jest aktywny - ostatnio słyszany)."""
     if not nodes:
         return None
     def dist(n: dict) -> float:
@@ -81,7 +63,7 @@ def pick_target(nodes: list[dict]) -> dict | None:
 
 def _compass(d: ImageDraw.ImageDraw, cx: int, cy: int, r: int, bearing: float | None, ink: int) -> None:
     d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=ink, width=max(1, r // 28))
-    for i in range(8):   # kreski co 45°
+    for i in range(8):
         a = math.radians(i * 45)
         inner = r - (r // 7 if i % 2 else r // 14 + 1)
         d.line((cx + inner * math.sin(a), cy - inner * math.cos(a), cx + r * math.sin(a), cy - r * math.cos(a)),
@@ -105,13 +87,11 @@ def _compass(d: ImageDraw.ImageDraw, cx: int, cy: int, r: int, bearing: float | 
 
 
 def render(snap: dict, hotspot_hint: str = "", size: tuple[int, int] = (128, 64), inverted: bool = False) -> Image.Image:
-    """Obraz ekranu dla danego stanu aplikacji. OLED: jasny tekst na czarnym (inverted=False),
-    e-papier: czarny tekst na białym (inverted=True)."""
     W, H = size
     bg, ink = (255, 0) if inverted else (0, 255)
     img = Image.new("1", (W, H), bg)
     d = ImageDraw.Draw(img)
-    k = H / 64   # skala względem ekranu 128x64
+    k = H / 64
 
     def text(xy, t, sz, max_w, anchor="la"):
         _text(d, xy, t, round(sz * k), max_w, anchor, ink)
@@ -128,7 +108,6 @@ def render(snap: dict, hotspot_hint: str = "", size: tuple[int, int] = (128, 64)
         return img
 
     if n is None and snap.get("phone_connected"):
-        # Telefon już połączony - adres niepotrzebny, sam status większymi literami
         text((W // 2, 20 * k), "Nasłuch - brak SOS", 13, W - 4, "mm")
         text((W // 2, 44 * k), "GPS ratownika: " + ("OK" if me else "BRAK"), 12, W - 4, "mm")
         return img
@@ -143,15 +122,14 @@ def render(snap: dict, hotspot_hint: str = "", size: tuple[int, int] = (128, 64)
         return img
 
     gps = n.get("gps_distance_m") is not None
-    area = n.get("area") if not gps else None
-    target = n.get("target_distance_m") is not None    # znamy kierunek: z GPS nadajnika albo z obszaru
+    target = n.get("target_distance_m") is not None
     bearing = n.get("bearing_deg") if target else None
     if bearing is not None:
-        bearing = round(bearing / 5) * 5 % 360   # co 5° - mniej odświeżeń, wystarczająco dokładnie
+        bearing = round(bearing / 5) * 5 % 360
     r = H // 2 - 2
     _compass(d, H // 2 - 1, H // 2, r, bearing, ink)
 
-    x = H + round(2 * k)            # prawa kolumna zaczyna się za kwadratem z różą wiatrów
+    x = H + round(2 * k)
     cw = W - x - 1
     label = "UTRAC." if n.get("lost") else SHORT_TYPES.get(n.get("emergency"), n.get("emergency_label", "SOS"))
     text((x, 0), f"#{n['id']} {label}", 9, cw)
@@ -171,10 +149,7 @@ def render(snap: dict, hotspot_hint: str = "", size: tuple[int, int] = (128, 64)
     return img
 
 
-# ---------- sterowniki ekranów ----------
-
 class OledScreen:
-    """OLED 128x64 na I2C przez luma.oled: każda klatka od razu, bez ograniczeń."""
     size, inverted, min_interval_s = (128, 64), False, 0.0
 
     def __init__(self, driver: str, address: int) -> None:
@@ -188,25 +163,14 @@ class OledScreen:
 
 
 class EpaperScreen:
-    """Waveshare 2,9" e-Paper (296x128, SPI). V3/V2: odświeżanie częściowe (~0,5 s, bez mrugania)
-    i co FULL_EVERY zmian albo co FULL_MAX_AGE_S pełne odświeżenie (~3 s, mruga, czyści ślady).
-    V1: tylko pełne odświeżanie, więc rzadziej."""
     size, inverted = (296, 128), True
     FULL_EVERY = 40
     FULL_MAX_AGE_S = 600.0
 
     def __init__(self, driver: str) -> None:
-        if driver in ("epd2in9_V3", "epd2in9_V2"):     # naklejka "V3" / "V2" z tyłu ekranu
-            if driver == "epd2in9_V3":
-                from .waveshare_epd import epd2in9_V3 as mod
-            else:
-                from .waveshare_epd import epd2in9_V2 as mod
-            self.partial = True
-            self.min_interval_s = 2.0
-        else:
-            from .waveshare_epd import epd2in9 as mod
-            self.partial = False
-            self.min_interval_s = 10.0
+        mod = importlib.import_module(f".waveshare_epd.{driver}", __package__)
+        self.partial = driver != "epd2in9"
+        self.min_interval_s = 2.0 if self.partial else 10.0
         self.epd = mod.EPD()
         self.count = 0
         self.last_full = 0.0
@@ -217,9 +181,6 @@ class EpaperScreen:
         self._settle(t0, FULL_REFRESH_S)
 
     def _settle(self, t0: float, min_s: float) -> None:
-        """Ekran sygnalizuje pracę linią BUSY. Gdy odświeżenie "skończyło się" podejrzanie szybko,
-        BUSY nie działa (np. luźny przewód) - wtedy czekamy sami, inaczej kolejne polecenia
-        trafiłyby w trakcie odświeżania i na ekranie byłby szum."""
         took = time.time() - t0
         if took < min_s * 0.3:
             if not self.busy_warned:
@@ -242,7 +203,7 @@ class EpaperScreen:
                 self._full_init()
                 t0 = time.time()
             if self.partial:
-                self.epd.display_Base(buf)   # pełne odświeżenie + obraz bazowy dla kolejnych częściowych
+                self.epd.display_Base(buf)
             else:
                 self.epd.display(buf)
             self._settle(t0, FULL_REFRESH_S)
@@ -258,7 +219,6 @@ class EpaperScreen:
 
 
 def network_hint(port: int, https: bool) -> str:
-    """Dwie linie na ekran: nazwa sieci Wi-Fi, w której jest Raspberry, i adres strony dla telefonu."""
     import subprocess
     from .https import local_ips
 
@@ -284,20 +244,16 @@ def open_screen(kind: str, address: int):
 
 
 class StatusDisplay(threading.Thread):
-    """Co sekundę rysuje stan aplikacji; na ekran wysyła tylko, gdy obraz się zmienił."""
-
-    # Odbicie obrazu: niektóre wersje ekranu rysują w lustrzanym odbiciu.
     FLIPS = {
         "none": None,
         "x": Image.Transpose.FLIP_LEFT_RIGHT,
         "y": Image.Transpose.FLIP_TOP_BOTTOM,
         "180": Image.Transpose.ROTATE_180,
     }
-    AUTO_FLIP = {"epd2in9_V3": "x"}   # V3 rysuje lustrzanie w poziomie
+    AUTO_FLIP = {"epd2in9_V3": "x"}
 
     def __init__(self, state, kind: str = "epd2in9_V3", address: int = 0x3C, hint="",
                  flip: str = "auto") -> None:
-        """hint: tekst albo funkcja zwracająca tekst (np. aktualna sieć Wi-Fi i adres strony)."""
         super().__init__(daemon=True, name="display")
         self.state, self.kind, self.address = state, kind, address
         self.hint_fn = hint if callable(hint) else None
@@ -307,10 +263,9 @@ class StatusDisplay(threading.Thread):
     def run(self) -> None:
         try:
             screen = open_screen(self.kind, self.address)
-        except Exception as e:   # brak biblioteki, ekranu albo włączonego I2C/SPI
+        except Exception as e:
             print(f"Ekran {self.kind} niedostępny ({e.__class__.__name__}: {e}) - aplikacja działa dalej bez niego.")
             return
-        print(f"Ekran {self.kind} działa.")
         last_img, last_t, hint_t = None, 0.0, 0.0
         while True:
             try:

@@ -1,8 +1,3 @@
-"""Źródła danych: prawdziwy odbiornik (port szeregowy) albo symulator.
-
-Oba działają w osobnym wątku i przekazują każdą linię tekstu do tego samego parsera,
-więc symulator testuje tę samą ścieżkę co prawdziwy sprzęt.
-"""
 from __future__ import annotations
 
 import json
@@ -16,8 +11,6 @@ from .state import StationState
 
 
 class SerialSource(threading.Thread):
-    """Czyta linie JSON z odbiornika LoRa podpiętego przez USB. Sam łączy się ponownie po odłączeniu."""
-
     RETRY_S = 2.0
 
     def __init__(self, state: StationState, port: str, baud: int) -> None:
@@ -25,7 +18,7 @@ class SerialSource(threading.Thread):
         self.state, self.port, self.baud = state, port, baud
 
     def run(self) -> None:
-        import serial  # pyserial; import tu, żeby tryb --simulate działał bez niego
+        import serial
 
         while True:
             try:
@@ -40,20 +33,13 @@ class SerialSource(threading.Thread):
                         if r:
                             self.state.add_reception(r)
                         elif line.strip():
-                            # pozostałe linie odbiornika (logi, potwierdzenia) -> dziennik usługi,
-                            # podgląd na żywo: journalctl -u sosbaza -f
                             print(f"Odbiornik: {line.strip()}", flush=True)
-            except Exception:  # brak portu, odłączony kabel itp.
+            except Exception:
                 self.state.set_source(f"USB {self.port}", False)
                 time.sleep(self.RETRY_S)
 
 
 class SimulatedSource(threading.Thread):
-    """Udaje odbiornik: kilka nadajników wysyła SOS, potem sygnał co ~3 s; RSSI rośnie, gdy 'ratownik' się zbliża.
-
-    Co jakiś czas robi przerwę, żeby było widać stan "odbiornik czeka".
-    """
-
     def __init__(self, state: StationState, node_ids: list[int]) -> None:
         super().__init__(daemon=True, name="simulated-source")
         self.state = state
@@ -62,7 +48,6 @@ class SimulatedSource(threading.Thread):
         self.rssi = {n: random.uniform(-115, -100) for n in self.node_ids}
 
     def _line_for(self, node: int) -> str:
-        # Ratownik się zbliża: RSSI powoli rośnie + szum pomiarowy
         self.rssi[node] = min(-45.0, self.rssi[node] + random.uniform(0.0, 1.5))
         msg = {
             "node": node,
@@ -71,7 +56,6 @@ class SimulatedSource(threading.Thread):
             "rssi": round(self.rssi[node] + random.gauss(0, 3), 1),
             "snr": round(random.uniform(-5, 10), 1),
         }
-        # Nadajnik 1 ma GPS: stoi ok. 150 m na północny wschód od stacji (+ drobny szum GPS)
         st = self.state.station
         if node == 1 and st:
             msg.update(fix=1, sat=7,
@@ -88,16 +72,14 @@ class SimulatedSource(threading.Thread):
         tick = 0
         while True:
             tick += 1
-            # co ~10 s dołącza kolejny nadajnik
             if len(active) < len(self.node_ids) and tick % 4 == 1:
                 active.append(self.node_ids[len(active)])
-            # co ~75 s cisza na 15 s (test stanu "czeka")
             if tick % 25 >= 20:
                 time.sleep(3)
                 continue
             for node in active:
                 line = self._line_for(node)
-                if random.random() < 0.05:      # ~5% wiadomości "ginie" w eterze (test licznika strat)
+                if random.random() < 0.05:
                     continue
                 r = Reception.from_line(line, clock.now())
                 if r:

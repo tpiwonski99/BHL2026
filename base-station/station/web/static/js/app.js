@@ -1,4 +1,3 @@
-// Interfejs stacji: odbiera stan na żywo z /api/stream (Server-Sent Events) i rysuje panel + mapę.
 const $ = (id) => document.getElementById(id);
 
 const STATUS = {
@@ -9,9 +8,8 @@ const STATUS = {
 
 let lastSnapshot = null;
 let selectedNode = null;
-const seenFeed = new Set();   // wiadomości już pokazane (żeby podświetlać tylko nowe)
+const seenFeed = new Set();
 
-// Kolor typu zgłoszenia (numer = EmergencyType z firmware'u; nazwy w config/nodes.json)
 const TYPE_COLORS = { 1: "#ff9f43", 2: "#ff4d4f" };
 const typeColor = (t) => TYPE_COLORS[t] || "#b07cff";
 const typeBadge = (t, label) => `<span class="type-badge" style="--tc:${typeColor(t)}">${label}</span>`;
@@ -126,8 +124,6 @@ function renderLog(events) {
     `<li><time>${clock(e.t)}</time><span class="${e.level}">${e.text}</span></li>`).join("");
 }
 
-// ---------- pozycja stacji, GPS, zasięg ----------
-
 let gpsWatch = null, lastGpsSent = 0, draggingRange = false;
 
 function fmtRange(m) { return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`; }
@@ -142,7 +138,7 @@ function renderStation(st) {
   $("station-pos").textContent =
     `${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}${pos.accuracy_m ? ` (±${Math.round(pos.accuracy_m)} m)` : ""}` +
     (pos.device ? ` · ${pos.device}` : "");
-  if (StationMap.setStation(pos, st.lora_range_m)) StationMap.centerStation();   // pierwszy raz: przybliż
+  if (StationMap.setStation(pos, st.lora_range_m)) StationMap.centerStation();
 }
 
 function postJSON(url, body) {
@@ -150,8 +146,6 @@ function postJSON(url, body) {
     .then((r) => r.json());
 }
 
-// Każda karta przeglądarki ma swój identyfikator - serwer wybiera najdokładniejsze urządzenie
-// (np. telefon z GPS zamiast laptopa z pozycją z Wi-Fi).
 const CLIENT_ID = sessionStorage.getItem("clientId") || Math.random().toString(36).slice(2, 10);
 sessionStorage.setItem("clientId", CLIENT_ID);
 const DEVICE = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) ? "telefon" : "komputer";
@@ -159,15 +153,12 @@ const DEVICE = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) ? "telefon"
 function sendPosition(lat, lon, accuracy_m, source) {
   return postJSON("/api/station/position", {
     lat, lon, accuracy_m, source, client: CLIENT_ID, device: DEVICE,
-    client_t: Date.now() / 1000,     // czas urządzenia - Raspberry bez internetu nie zna godziny
+    client_t: Date.now() / 1000,
   });
 }
 
 function hint(text) { $("station-hint").textContent = text || ""; }
 
-// GPS startuje sam po otwarciu strony i działa cały czas.
-// Gdy lokalizacja jest niedostępna, próbujemy ponownie co 10 s
-// (na mapie zostaje ostatnia zapisana pozycja).
 function startGps() {
   if (!("geolocation" in navigator)) { hint("Ta przeglądarka nie udostępnia lokalizacji."); return; }
   if (!window.isSecureContext) {
@@ -180,7 +171,7 @@ function startGps() {
     (p) => {
       const acc = Math.round(p.coords.accuracy);
       const now = Date.now();
-      if (now - lastGpsSent < 3000) return;          // max co 3 s
+      if (now - lastGpsSent < 3000) return;
       lastGpsSent = now;
       sendPosition(p.coords.latitude, p.coords.longitude, p.coords.accuracy, "gps").then((r) => {
         hint(r.accepted === false
@@ -199,8 +190,6 @@ function startGps() {
   );
 }
 
-// ---------- ekran nie gaśnie (telefon z wygaszonym ekranem przestaje podawać GPS) ----------
-
 let wakeLock = null;
 async function keepScreenOn() {
   if (!("wakeLock" in navigator) || document.visibilityState !== "visible" || wakeLock) return;
@@ -210,16 +199,14 @@ async function keepScreenOn() {
   } catch (e) { /* np. tryb oszczędzania baterii - nic nie robimy */ }
 }
 document.addEventListener("visibilitychange", keepScreenOn);
-document.addEventListener("click", keepScreenOn);   // część przeglądarek wymaga dotknięcia ekranu
+document.addEventListener("click", keepScreenOn);
 keepScreenOn();
 
-// ---------- kompas telefonu (do strzałki kierunku) ----------
-
-let heading = null;   // w stopniach od północy, null = brak kompasu
+let heading = null;
 function onOrientation(e) {
   let h = null;
-  if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;           // iPhone
-  else if (e.absolute && typeof e.alpha === "number") h = 360 - e.alpha;                 // Android
+  if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;
+  else if (e.absolute && typeof e.alpha === "number") h = 360 - e.alpha;
   if (h == null) return;
   const screenAngle = (screen.orientation && screen.orientation.angle) || 0;
   heading = (h + screenAngle + 360) % 360;
@@ -227,21 +214,17 @@ function onOrientation(e) {
 }
 if ("ondeviceorientationabsolute" in window) window.addEventListener("deviceorientationabsolute", onOrientation);
 else window.addEventListener("deviceorientation", onOrientation);
-function enableCompass() {   // iPhone pyta o zgodę dopiero po dotknięciu
+function enableCompass() {
   if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
     DeviceOrientationEvent.requestPermission().catch(() => {});
   }
 }
-
-// ---------- panel "Jak blisko jesteś" ----------
 
 const DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const DIR_NAMES = { N: "północ", NE: "północny wschód", E: "wschód", SE: "południowy wschód",
                     S: "południe", SW: "południowy zachód", W: "zachód", NW: "północny zachód" };
 const dirOf = (deg) => DIRS[Math.round(deg / 45) % 8];
 
-// Panel trzyma się jednego nadajnika (kliknięty na liście albo pierwszy aktywny),
-// żeby nie przeskakiwał przy każdej wiadomości od innego nadajnika.
 let nearId = null;
 function nearTarget(nodes) {
   if (!nodes.length) return null;
@@ -314,8 +297,6 @@ $("range").addEventListener("change", (e) => {
   postJSON("/api/station/range", { range_m: Number(e.target.value) }).finally(() => { draggingRange = false; });
 });
 
-// ---------- render ----------
-
 function render(s) {
   lastSnapshot = s;
   renderStation(s.station);
@@ -335,11 +316,11 @@ function connect() {
   es.addEventListener("reception", () => {
     const r = $("radar");
     r.classList.remove("flash"); void r.offsetWidth; r.classList.add("flash");
-    fetch("/api/state").then((res) => res.json()).then(render).catch(() => {});   // pokaż od razu, bez czekania na snapshot
+    fetch("/api/state").then((res) => res.json()).then(render).catch(() => {});
   });
   es.addEventListener("event", () => fetch("/api/state").then((r) => r.json()).then(render).catch(() => {}));
   es.addEventListener("station", () => fetch("/api/state").then((r) => r.json()).then(render).catch(() => {}));
-  es.onerror = () => { $("conn-banner").hidden = false; };   // EventSource sam łączy się ponownie
+  es.onerror = () => { $("conn-banner").hidden = false; };
 }
 
 $("node-list").addEventListener("click", (e) => {

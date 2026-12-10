@@ -14,17 +14,12 @@ namespace firmware {
       
         Transmitter(const TransmitterConfig& config);  
 
-        // pin initialization 
-        void begin();
+        int16_t begin();
 
-        // wołać jak najczęściej w loop() - czyta dane z GPS i sprawdza potwierdzenie z odbiornika
         void update();
 
-        // Wysyła SOS, a potem przez chwilę nasłuchuje potwierdzenia (nie blokuje).
         bool sendSos(EmergencyType signalType);
 
-        // true = przyszło co najmniej jedno potwierdzenie od odbiornika ratowników ("służby jadą").
-        // Zostaje do wyłączenia zasilania; potem nasłuchujemy ponownie.
         bool helpComing() const { return _helpComing; }
 
     private:
@@ -36,7 +31,7 @@ namespace firmware {
         Gps _gps;
         uint16_t _seq = 0;
 
-        bool _listening = false;         // radio czeka na potwierdzenie
+        bool _listening = false;
         uint32_t _listenUntilMs = 0;
         bool _helpComing = false;
     };  

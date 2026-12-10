@@ -1,4 +1,3 @@
-"""Serwer WWW: strona z mapą, API ze stanem i strumień zdarzeń na żywo (Server-Sent Events)."""
 from __future__ import annotations
 
 import json
@@ -34,11 +33,6 @@ def create_app(state: StationState) -> Flask:
 
     @app.post("/api/station/position")
     def api_station_position():
-        """Pozycja ratownika z GPS przeglądarki (telefonu albo laptopa).
-
-        client = losowy identyfikator karty przeglądarki, device = "telefon" / "komputer",
-        client_t = czas urządzenia (epoch s) - do ustawienia zegara, gdy Raspberry nie ma internetu.
-        """
         d = request.get_json(force=True)
         try:
             lat, lon = float(d["lat"]), float(d["lon"])
@@ -76,7 +70,6 @@ def create_app(state: StationState) -> Flask:
 
     @app.get("/api/stream")
     def api_stream():
-        """Co sekundę pełny stan + od razu każde nowe zdarzenie."""
         phone = _is_phone()
 
         def gen():

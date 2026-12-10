@@ -1,13 +1,10 @@
-// Mapa: kontur Polski z województwami (offline, z lokalnego GeoJSON) + szczegółowa mapa ulic
-// w obszarze zasięgu stacji (kafelki OSM przez lokalną pamięć podręczną /tiles).
-// Publiczne API: init, setRegistry, updateNodes, setStation, setTrack, centerStation, focus
 const StationMap = (() => {
   const STREET_MIN_ZOOM = 11;
   let map;
-  const markers = new Map();          // node id -> L.marker
-  const circles = new Map();          // node id -> L.circle (obszar niepewności)
-  const lines = new Map();            // node id -> linia stacja -> nadajnik (gdy znamy kierunek)
-  const heats = new Map();            // node id -> {t, layer}: mapa prawdopodobieństwa obszaru
+  const markers = new Map();
+  const circles = new Map();
+  const lines = new Map();
+  const heats = new Map();
   const registryMarkers = new Map();
 
   let stationMarker = null, accuracyCircle = null, rangeCircle = null, streetLayer = null, trackLine = null;
@@ -24,7 +21,6 @@ const StationMap = (() => {
     }).setView([52.0, 19.4], 6.25);
     map.attributionControl.setPrefix(false);
 
-    // Kontur kraju pod kafelkami ulic (pane niżej niż tilePane=200)
     map.createPane("country").style.zIndex = 150;
 
     fetch("/static/data/poland-voivodeships.geojson")
@@ -38,7 +34,6 @@ const StationMap = (() => {
         map.setMaxBounds(b.pad(0.6));
         if (rangeCircle) map.fitBounds(rangeCircle.getBounds(), { padding: [30, 30] });
         else map.fitBounds(b, { padding: [24, 24] });
-        // etykiety województw w środku prostokąta otaczającego
         layer.eachLayer((l) => {
           L.tooltip({ permanent: true, direction: "center", className: "voiv-label" })
             .setLatLng(l.getBounds().getCenter())
@@ -47,7 +42,6 @@ const StationMap = (() => {
         });
       });
 
-    // Przy dużym przybliżeniu chowamy etykiety województw (zasłaniałyby ulice)
     map.on("zoomend", () => {
       document.getElementById("map").classList.toggle("zoomed-in", map.getZoom() >= 10);
     });
@@ -61,8 +55,6 @@ const StationMap = (() => {
       iconAnchor: [9, 9],
     });
   }
-
-  // ---------- stacja, zasięg LoRa i mapa ulic ----------
 
   function setStation(pos, rangeM) {
     if (!pos) return false;
@@ -90,7 +82,6 @@ const StationMap = (() => {
     return first;
   }
 
-  // Kafelki ulic tylko w prostokącie obejmującym zasięg (+10%) – reszta kraju zostaje stylizowana.
   function updateStreetLayer() {
     const bounds = rangeCircle.getBounds().pad(0.1);
     const key = bounds.toBBoxString();
@@ -106,7 +97,6 @@ const StationMap = (() => {
     }).addTo(map);
   }
 
-  // Ślad ratownika: którędy szedł z odbiornikiem (pomiary RSSI z tych miejsc są w CSV).
   function setTrack(points) {
     if (points.length < 2) { if (trackLine) { trackLine.remove(); trackLine = null; } return; }
     if (!trackLine) {
@@ -122,9 +112,6 @@ const StationMap = (() => {
     return true;
   }
 
-  // ---------- nadajniki ----------
-
-  // Zarejestrowane nadajniki, od których jeszcze nic nie przyszło (szare kropki).
   function setRegistry(registry, activeIds) {
     for (const n of registry) {
       const active = activeIds.has(n.node_id);
@@ -140,12 +127,8 @@ const StationMap = (() => {
     }
   }
 
-  // Punkt na okręgu o promieniu r (metry) na północ od środka - tam stawiamy znacznik nadajnika,
-  // gdy znamy tylko odległość od stacji (kierunek nieznany).
   function northOf(lat, lon, r) { return [lat + r / 111320, lon]; }
 
-  // Mapa prawdopodobieństwa: kratki siatki, im bardziej prawdopodobne, tym mocniejszy kolor.
-  // Przerysowujemy tylko, gdy obszar został przeliczony (area.t się zmienił).
   function setHeat(id, area) {
     const cur = heats.get(id);
     if (!area) { if (cur) { cur.layer.remove(); heats.delete(id); } return; }
@@ -167,7 +150,7 @@ const StationMap = (() => {
   function updateNodes(nodes) {
     for (const n of nodes) {
       setHeat(n.id, n.area);
-      if (!n.estimate) continue;   // nieznany nadajnik i brak pozycji stacji
+      if (!n.estimate) continue;
       const e = n.estimate;
       const ring = e.method === "ring";
       const area = e.method === "area" && n.area;
@@ -210,7 +193,6 @@ const StationMap = (() => {
         circles.get(n.id).setLatLng(center).setRadius(e.radius_m).setStyle(style);
       }
 
-      // Z GPS albo z obszaru znamy kierunek: kreska od stacji do nadajnika
       const showLine = (gps || area) && stationMarker;
       if (showLine) {
         const pts = [stationMarker.getLatLng(), center];

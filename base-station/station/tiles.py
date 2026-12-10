@@ -1,9 +1,3 @@
-"""Kafelki mapy ulic z pamięcią podręczną na dysku.
-
-Kafelek jest pobierany z OpenStreetMap tylko wtedy, gdy ktoś ogląda dany fragment mapy
-(bez masowego pobierania – zgodnie z zasadami tile.openstreetmap.org), i zapisywany w data/tiles.
-Bez internetu serwowane są kafelki z dysku, więc obejrzany wcześniej obszar działa offline.
-"""
 from __future__ import annotations
 
 import threading
@@ -20,7 +14,7 @@ class TileCache:
         self.s = settings
         self.root = settings.data_dir / "tiles"
         self._lock = threading.Lock()
-        self.online = True   # ostatnia próba pobrania się udała
+        self.online = True
 
     def path(self, z: int, x: int, y: int) -> Path:
         return self.root / str(z) / str(x) / f"{y}.png"

@@ -1,15 +1,3 @@
-"""Uruchomienie stacji bazowej.
-
-    python run.py --simulate                 # bez sprzętu, dane z symulatora
-    python run.py --demo                     # pokaz: ratownik na hulajnodze jedzie do nadajnika na osiedlu Solec
-    python run.py --port /dev/ttyACM0        # RPi: odbiornik LoRa przez USB
-    python run.py --port COM4                # Windows
-    python run.py --port COM5 --https        # + HTTPS na porcie 8443 dla telefonu (GPS ratownika)
-    python run.py --port /dev/ttyACM0 --https --display epd2in9_V3   # + e-papier 2,9" na Raspberry Pi
-
-Potem otwórz w przeglądarce http://localhost:8000 (albo http://<ip-raspberry>:8000).
-Telefon: https://<ip-komputera>:8443 - przeglądarka udostępnia GPS tylko stronom https://.
-"""
 from __future__ import annotations
 
 import argparse
@@ -68,7 +56,6 @@ def main() -> None:
 
 
 def start_https(app, settings: Settings, port: int) -> None:
-    """Drugi serwer, z HTTPS, w osobnym wątku - pod nim telefon może podawać GPS."""
     from werkzeug.serving import make_server
 
     cert, key = ensure_cert(settings.data_dir)
@@ -80,7 +67,6 @@ def start_https(app, settings: Settings, port: int) -> None:
         print(f"    w tej samej sieci Wi-Fi:  https://{ip}:{port}")
     if HOTSPOT_IP not in ips:
         print(f"    Raspberry jako hotspot:   https://{HOTSPOT_IP}:{port}")
-    print("    Przy pierwszym wejściu: 'Zaawansowane' -> 'Przejdź do strony' (własny certyfikat stacji).")
 
 
 if __name__ == "__main__":
