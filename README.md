@@ -16,11 +16,11 @@ Built during **BEST Hacking League 2026** by team **GIGA KNR**.
 
 ### Base station app
 
-<!-- VIDEO 1: wklej tutaj link do filmu iskra_demo_1.mp4 -->
+https://github.com/user-attachments/assets/a1f779c4-c357-4bb3-9767-51419defa410
 
 ### Finding the transmitter with a phone
 
-<!-- VIDEO 2: wklej tutaj link do filmu iskra_demo_2.mp4 -->
+https://github.com/user-attachments/assets/f14dc63f-78dc-42a0-b96b-b47e65aaec2f
 
 ---
 
