@@ -20,7 +20,7 @@ namespace firmware {
     };
 
     static_assert(sizeof(Message) == 16, "Message musi miec 16 bajtow");
-.
+
     constexpr uint8_t ACK_KIND = 0xA5;
 
     struct AckMessage {
