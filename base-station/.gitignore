@@ -1,4 +1,2 @@
-.venv/
-__pycache__/
-*.pyc
+# Local station configuration, recordings, TLS files and map cache
 /data/
